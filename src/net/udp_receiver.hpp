@@ -114,7 +114,11 @@ protected:
     std::vector<std::unique_ptr<Socket>> sockets;
     std::vector<uint16_t> bound_ports;
     size_t batch_size;
-    int wake_event_fd{-1};  // created once, lives as long as the object
+    // created once, live as long as the object: the poll waits on
+    // wake_event_fd, stop() writes to wake_write_fd (the same eventfd on
+    // Linux, the two ends of a pipe on macOS)
+    int wake_event_fd{-1};
+    int wake_write_fd{-1};
     std::atomic<bool> stopped{false};
     int granted_buffer_bytes{0};
     uint64_t truncated_datagrams{0};

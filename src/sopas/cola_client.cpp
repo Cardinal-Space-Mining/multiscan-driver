@@ -56,6 +56,13 @@
 #include <unistd.h>
 
 
+#if defined(__linux__)
+constexpr int SEND_FLAGS = MSG_NOSIGNAL;
+#else
+constexpr int SEND_FLAGS = 0;  // SO_NOSIGPIPE is set on the socket instead
+#endif
+
+
 namespace multiscan::sopas
 {
 
@@ -279,8 +286,29 @@ bool ColaClient::connect(
         error = "cannot resolve '" + host + "': " + gai_strerror(status);
         return false;
     }
+#if defined(__linux__)
     this->socket_fd =
         ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#else
+    // macOS: no socket() flags; set them with fcntl, and turn off SIGPIPE
+    // on the socket since send() has no MSG_NOSIGNAL there
+    this->socket_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (this->socket_fd >= 0)
+    {
+        ::fcntl(
+            this->socket_fd,
+            F_SETFL,
+            ::fcntl(this->socket_fd, F_GETFL) | O_NONBLOCK);
+        ::fcntl(this->socket_fd, F_SETFD, FD_CLOEXEC);
+        const int enable = 1;
+        ::setsockopt(
+            this->socket_fd,
+            SOL_SOCKET,
+            SO_NOSIGPIPE,
+            &enable,
+            sizeof(enable));
+    }
+#endif
     if (this->socket_fd < 0)
     {
         ::freeaddrinfo(address);
@@ -409,7 +437,7 @@ Status ColaClient::sendFrame(const std::string& telegram, int64_t deadline_ms)
             this->socket_fd,
             frame.data() + sent,
             frame.size() - sent,
-            MSG_NOSIGNAL);
+            SEND_FLAGS);
         if (written >= 0)
         {
             sent += static_cast<size_t>(written);
