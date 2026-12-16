@@ -41,7 +41,8 @@
  *
  *  - batched reads (recvmmsg) into preallocated buffers
  *  - kernel receive timestamps (SO_TIMESTAMPNS, CLOCK_REALTIME)
- *  - large receive buffers (SO_RCVBUF, capped by net.core.rmem_max)
+ *  - large receive buffers (SO_RCVBUF, capped by net.core.rmem_max on Linux,
+ *    kern.ipc.maxsockbuf on macOS)
  *  - stop() wakes a blocked receive() immediately from any thread; it is
  *    final, receive() returns -1 from then on
  */
@@ -114,7 +115,11 @@ protected:
     std::vector<std::unique_ptr<Socket>> sockets;
     std::vector<uint16_t> bound_ports;
     size_t batch_size;
-    int wake_event_fd{-1};  // created once, lives as long as the object
+    // created once, live as long as the object: the poll waits on
+    // wake_event_fd, stop() writes to wake_write_fd (the same eventfd on
+    // Linux, the two ends of a pipe on macOS)
+    int wake_event_fd{-1};
+    int wake_write_fd{-1};
     std::atomic<bool> stopped{false};
     int granted_buffer_bytes{0};
     uint64_t truncated_datagrams{0};

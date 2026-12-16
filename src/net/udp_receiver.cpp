@@ -47,10 +47,14 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <fcntl.h>
 #include <poll.h>
-#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#if defined(__linux__)
+    #include <sys/eventfd.h>
+#endif
 
 
 namespace multiscan
@@ -65,16 +69,63 @@ uint64_t toNanoseconds(const timespec& time)
            static_cast<uint64_t>(time.tv_nsec);
 }
 
-/* The SO_TIMESTAMPNS receive time of a message, or 0. */
+// --- Platform differences ------------------------------------------------
+// Linux: eventfd wake-up, recvmmsg batches, SO_TIMESTAMPNS (ns timespec) and
+// SOCK_NONBLOCK / SOCK_CLOEXEC socket flags. macOS has none of these: a pipe
+// wakes the poll, datagrams are read one recvmsg at a time and SO_TIMESTAMP
+// gives a microsecond timeval.
+
+#if defined(__linux__)
+using MessageHeader = mmsghdr;
+constexpr int TIMESTAMP_OPTION = SO_TIMESTAMPNS;
+constexpr int TIMESTAMP_MESSAGE = SCM_TIMESTAMPNS;
+using KernelTime = timespec;
+#else
+/* recvmmsg's message header, filled by a recvmsg loop. */
+struct MessageHeader
+{
+    msghdr msg_hdr;
+    unsigned int msg_len;
+};
+constexpr int TIMESTAMP_OPTION = SO_TIMESTAMP;
+constexpr int TIMESTAMP_MESSAGE = SCM_TIMESTAMP;
+using KernelTime = timeval;
+#endif
+
+#if !defined(__linux__)
+uint64_t toNanoseconds(const timeval& time)
+{
+    return static_cast<uint64_t>(time.tv_sec) * 1000000000ULL +
+           static_cast<uint64_t>(time.tv_usec) * 1000ULL;
+}
+#endif
+
+/* A non-blocking, close-on-exec socket. */
+int openNonBlockingSocket(int type)
+{
+#if defined(__linux__)
+    return ::socket(AF_INET, type | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#else
+    const int descriptor = ::socket(AF_INET, type, 0);
+    if (descriptor >= 0)
+    {
+        ::fcntl(descriptor, F_SETFL, ::fcntl(descriptor, F_GETFL) | O_NONBLOCK);
+        ::fcntl(descriptor, F_SETFD, FD_CLOEXEC);
+    }
+    return descriptor;
+#endif
+}
+
+/* The kernel receive time of a message, or 0. */
 uint64_t kernelReceiveTime(msghdr& header)
 {
     for (cmsghdr* control = CMSG_FIRSTHDR(&header); control;
          control = CMSG_NXTHDR(&header, control))
     {
         if (control->cmsg_level == SOL_SOCKET &&
-            control->cmsg_type == SCM_TIMESTAMPNS)
+            control->cmsg_type == TIMESTAMP_MESSAGE)
         {
-            timespec time;
+            KernelTime time;
             std::memcpy(&time, CMSG_DATA(control), sizeof(time));
             return toNanoseconds(time);
         }
@@ -82,17 +133,46 @@ uint64_t kernelReceiveTime(msghdr& header)
     return 0;
 }
 
+/* Reads up to num_messages datagrams without blocking; the count, or -1. */
+int receiveMessages(
+    int descriptor,
+    MessageHeader* messages,
+    unsigned int num_messages)
+{
+#if defined(__linux__)
+    return ::recvmmsg(
+        descriptor,
+        messages,
+        num_messages,
+        MSG_DONTWAIT,
+        nullptr);
+#else
+    unsigned int received = 0;
+    for (; received < num_messages; received++)
+    {
+        const ssize_t length =
+            ::recvmsg(descriptor, &messages[received].msg_hdr, MSG_DONTWAIT);
+        if (length < 0)
+        {
+            break;
+        }
+        messages[received].msg_len = static_cast<unsigned int>(length);
+    }
+    return received > 0 ? static_cast<int>(received) : -1;
+#endif
+}
+
 }  // namespace
 
 
 struct UdpReceiver::Socket
 {
-    using ControlBuffer = std::array<uint8_t, CMSG_SPACE(sizeof(timespec))>;
+    using ControlBuffer = std::array<uint8_t, CMSG_SPACE(sizeof(KernelTime))>;
 
     int descriptor{-1};
     uint16_t port{0};
     std::vector<uint8_t> storage;  // batch_size * MAX_DATAGRAM_BYTES
-    std::vector<mmsghdr> messages;
+    std::vector<MessageHeader> messages;
     std::vector<iovec> io_vectors;
     std::vector<ControlBuffer> control_buffers;
 
@@ -110,14 +190,33 @@ struct UdpReceiver::Socket
 // --- Setup -------------------------------------------------------------------
 
 UdpReceiver::UdpReceiver(size_t batch_size) :
-    batch_size{std::max<size_t>(batch_size, 1)},
-    wake_event_fd{::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)}
+    batch_size{std::max<size_t>(batch_size, 1)}
 {
+#if defined(__linux__)
+    this->wake_event_fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    this->wake_write_fd = this->wake_event_fd;
+#else
+    int pipe_ends[2];
+    if (::pipe(pipe_ends) == 0)
+    {
+        for (const int end : pipe_ends)
+        {
+            ::fcntl(end, F_SETFL, ::fcntl(end, F_GETFL) | O_NONBLOCK);
+            ::fcntl(end, F_SETFD, FD_CLOEXEC);
+        }
+        this->wake_event_fd = pipe_ends[0];
+        this->wake_write_fd = pipe_ends[1];
+    }
+#endif
 }
 
 UdpReceiver::~UdpReceiver()
 {
     this->close();
+    if (this->wake_write_fd >= 0 && this->wake_write_fd != this->wake_event_fd)
+    {
+        ::close(this->wake_write_fd);
+    }
     if (this->wake_event_fd >= 0)
     {
         ::close(this->wake_event_fd);
@@ -168,8 +267,7 @@ bool UdpReceiver::openSocket(
     std::string& error)
 {
     Socket& socket = *this->sockets.emplace_back(std::make_unique<Socket>());
-    socket.descriptor =
-        ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    socket.descriptor = openNonBlockingSocket(SOCK_DGRAM);
     if (socket.descriptor < 0)
     {
         error = std::string("socket: ") + std::strerror(errno);
@@ -188,7 +286,7 @@ bool UdpReceiver::openSocket(
     ::setsockopt(
         socket.descriptor,
         SOL_SOCKET,
-        SO_TIMESTAMPNS,
+        TIMESTAMP_OPTION,
         &enable,
         sizeof(enable));
 
@@ -221,8 +319,12 @@ bool UdpReceiver::openSocket(
         SO_RCVBUF,
         &granted,
         &granted_size);
+#if defined(__linux__)
     // Linux reports double the usable size
     this->granted_buffer_bytes = granted / 2;
+#else
+    this->granted_buffer_bytes = granted;
+#endif
 
     socket.storage.resize(this->batch_size * MAX_DATAGRAM_BYTES);
     socket.messages.resize(this->batch_size);
@@ -238,11 +340,12 @@ bool UdpReceiver::openSocket(
 void UdpReceiver::stop()
 {
     this->stopped = true;
-    if (this->wake_event_fd >= 0)
+    if (this->wake_write_fd >= 0)
     {
+        // eventfd takes an 8-byte count; a pipe accepts the same bytes
         const uint64_t one = 1;
         [[maybe_unused]]
-        const auto written = ::write(this->wake_event_fd, &one, sizeof(one));
+        const auto written = ::write(this->wake_write_fd, &one, sizeof(one));
     }
 }
 
@@ -301,12 +404,10 @@ bool UdpReceiver::readSocket(Socket& socket, std::vector<Datagram>& out)
         header.msg_control = socket.control_buffers[i].data();
         header.msg_controllen = socket.control_buffers[i].size();
     }
-    const int received = ::recvmmsg(
+    const int received = receiveMessages(
         socket.descriptor,
         socket.messages.data(),
-        static_cast<unsigned>(this->batch_size),
-        MSG_DONTWAIT,
-        nullptr);
+        static_cast<unsigned int>(this->batch_size));
     if (received < 0)
     {
         return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
