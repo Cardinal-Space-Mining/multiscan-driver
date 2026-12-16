@@ -41,7 +41,8 @@
  *
  *  - batched reads (recvmmsg) into preallocated buffers
  *  - kernel receive timestamps (SO_TIMESTAMPNS, CLOCK_REALTIME)
- *  - large receive buffers (SO_RCVBUF, capped by net.core.rmem_max)
+ *  - large receive buffers (SO_RCVBUF, capped by net.core.rmem_max on Linux,
+ *    kern.ipc.maxsockbuf on macOS)
  *  - stop() wakes a blocked receive() immediately from any thread; it is
  *    final, receive() returns -1 from then on
  */

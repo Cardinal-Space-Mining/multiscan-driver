@@ -52,6 +52,12 @@ namespace
 {
 
 constexpr const char* LOG_PREFIX = "[MULTISCAN DRIVER]: ";
+// The kernel setting that caps a socket's receive buffer
+#if defined(__APPLE__)
+constexpr const char* RECEIVE_BUFFER_LIMIT_SYSCTL = "kern.ipc.maxsockbuf";
+#else
+constexpr const char* RECEIVE_BUFFER_LIMIT_SYSCTL = "net.core.rmem_max";
+#endif
 
 uint64_t realtimeNowNs()
 {
@@ -165,10 +171,11 @@ bool MultiscanNode::openUdpSockets()
         RCLCPP_WARN(
             this->get_logger(),
             "%sThe kernel limited the UDP receive buffer to %d KiB (requested "
-            "%d KiB); raise net.core.rmem_max to buffer more.",
+            "%d KiB); raise %s to buffer more.",
             LOG_PREFIX,
             granted_kib,
-            connection.udp_receive_buffer_bytes / 1024);
+            connection.udp_receive_buffer_bytes / 1024,
+            RECEIVE_BUFFER_LIMIT_SYSCTL);
     }
     return true;
 }

@@ -26,7 +26,16 @@ The host needs:
 - UDP 2115 (scans) and 2116 (IMU) open in the firewall. Set `imu_udp_port`
   equal to `lidar_udp_port` to use a single port.
 - A large enough socket buffer. The driver asks for 4 MiB
-  (`udp_receive_buffer_bytes`) and warns if `net.core.rmem_max` caps it.
+  (`udp_receive_buffer_bytes`) and warns if the kernel caps it
+  (`net.core.rmem_max` on Linux, `kern.ipc.maxsockbuf` on macOS, 8 MiB by
+  default).
+
+It builds and runs on Linux and on macOS (the pixi/RoboStack environment in
+lance-ws). On macOS the application firewall, when on, drops the sensor's
+datagrams at the socket unless the driver's program is allowed (they show up
+in `netstat -s -p udp` as "dropped due to full socket buffers"); Orca's setup
+checklist adds the exception, which has to be renewed whenever a build
+changes the program.
 
 The sensor is told to stream to `driver_hostname`. When that is empty, the
 driver uses the local address of its connection to the sensor.
@@ -201,7 +210,8 @@ Contamination is only evaluated when `sensor.contamination.strategy` isn't
 src/compact/        Compact format decoder and the published point layout
 src/frame_assembler segments -> frames by frame number; time offset applied here
 src/ghost/          ghost point filter: per-segment filtering, its worker thread
-src/net/            batched UDP receive (recvmmsg, kernel receive timestamps)
+src/net/            batched UDP receive (recvmmsg on Linux, a recvmsg loop on macOS;
+                    kernel receive timestamps)
 src/sopas/          CoLa A client, start/stop/status sequence, sensor settings
 src/time_sync       sensor clock -> host clock estimator
 src/node/           the ROS node: setup and publishing (multiscan_node), the
