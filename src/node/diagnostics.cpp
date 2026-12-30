@@ -124,6 +124,10 @@ DiagnosticsReporter::DiagnosticArrayMsg DiagnosticsReporter::build(
     message.status.push_back(this->contaminationStatus(period));
     message.status.push_back(this->streamStatus(period));
     message.status.push_back(this->timeStatus(period));
+    if (this->config.imu.correct_accelerometer)
+    {
+        message.status.push_back(this->accelerometerStatus(period));
+    }
     if (this->config.ghost_filter.enabled)
     {
         message.status.push_back(this->ghostFilterStatus(period));
@@ -374,6 +378,55 @@ StatusMsg DiagnosticsReporter::timeStatus(const Period& period) const
         formatNumber("%.0f", state.clock.block_max_delay_ns * 1e-3));
     addValue(status, "Clock restarts", std::to_string(state.clock.restarts));
     addValue(status, "Clock steps", std::to_string(state.clock.steps));
+    return status;
+}
+
+StatusMsg DiagnosticsReporter::accelerometerStatus(const Period& period) const
+{
+    using ImuState = AccelerometerCorrection::ImuState;
+    using Basis = AccelerometerCorrection::Basis;
+    const DiagnosticsSnapshot::AccelerometerState& state =
+        period.current.accelerometer;
+    StatusMsg status =
+        this->makeStatus("Accelerometer", StatusMsg::OK, "corrected");
+    if (!period.current.streaming)
+    {
+        status.level = StatusMsg::STALE;
+        status.message = "no data";
+        return status;
+    }
+    if (!state.is_calibrated_sensor)
+    {
+        status.level = StatusMsg::ERROR;
+        status.message = "not corrected: calibrated for sensor " +
+                         this->config.imu.calibrated_serial;
+        return status;
+    }
+    if (!state.has_temperature)
+    {
+        status.level = StatusMsg::ERROR;
+        status.message = "not corrected: no temperature from the sensor";
+        return status;
+    }
+    if (state.basis == Basis::Assumed)
+    {
+        status.level = StatusMsg::WARN;
+        status.message =
+            "corrected, but not known yet whether the IMU corrected itself";
+    }
+    else if (state.imu_state == ImuState::SelfCorrected)
+    {
+        status.message = "the IMU corrected itself";
+    }
+    addValue(status, "IMU state", imuStateName(state.imu_state));
+    addValue(status, "Known from", basisName(state.basis));
+    for (size_t axis = 0; axis < 3; axis++)
+    {
+        addValue(
+            status,
+            std::string("Offset taken out, ") + "xyz"[axis] + " [m/s^2]",
+            formatNumber("%.3f", state.offset[axis]));
+    }
     return status;
 }
 

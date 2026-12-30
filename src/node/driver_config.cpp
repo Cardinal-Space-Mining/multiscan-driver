@@ -187,17 +187,54 @@ void readOutput(ParameterReader& reader, DriverConfig::Output& out)
         reader.flag("output.publish_partial_frames", true);
 }
 
+void readVector(
+    ParameterReader& reader,
+    const std::string& name,
+    const std::array<double, 3>& default_value,
+    std::array<double, 3>& out)
+{
+    const std::vector<double> values =
+        reader.list<double>(name, {default_value.begin(), default_value.end()});
+    std::copy(values.begin(), values.end(), out.begin());
+}
+
+void readAccelerometer(ParameterReader& reader, DriverConfig::Imu& out)
+{
+    out.correct_accelerometer = reader.flag("imu.accelerometer.correct", false);
+    out.calibrated_serial =
+        reader.text("imu.accelerometer.serial", TEAM_SENSOR_SERIAL);
+    out.calibration.temperature_c = reader.real(
+        "imu.accelerometer.temperature_c",
+        TEAM_SENSOR_CALIBRATION.temperature_c);
+#define READ_CALIBRATION(name)        \
+    readVector(                       \
+        reader,                       \
+        "imu.accelerometer." #name,   \
+        TEAM_SENSOR_CALIBRATION.name, \
+        out.calibration.name)
+    READ_CALIBRATION(offset);
+    READ_CALIBRATION(per_degree);
+    READ_CALIBRATION(per_degree_squared);
+    READ_CALIBRATION(scale);
+#undef READ_CALIBRATION
+    for (double& scale : out.calibration.scale)
+    {
+        if (!(scale > 0.5 && scale < 2.))
+        {
+            reader.report("imu.accelerometer.scale must be close to 1");
+            out.calibration.scale = TEAM_SENSOR_CALIBRATION.scale;
+            break;
+        }
+    }
+}
+
 void readImu(ParameterReader& reader, DriverConfig::Imu& out)
 {
     out.frame_id = reader.text("imu.frame_id", "");
     out.publish_tf = reader.flag("imu.publish_tf", true);
     const auto covariance =
         [&reader](const std::string& name, std::array<double, 3>& variances)
-    {
-        const std::vector<double> values =
-            reader.list<double>(name, {0., 0., 0.});
-        std::copy(values.begin(), values.end(), variances.begin());
-    };
+    { readVector(reader, name, {}, variances); };
     covariance("imu.orientation_covariance", out.orientation_covariance);
     covariance(
         "imu.angular_velocity_covariance",
@@ -205,6 +242,7 @@ void readImu(ParameterReader& reader, DriverConfig::Imu& out)
     covariance(
         "imu.linear_acceleration_covariance",
         out.linear_acceleration_covariance);
+    readAccelerometer(reader, out);
 }
 
 void readGhostFilter(

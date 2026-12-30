@@ -98,6 +98,7 @@ MultiscanNode::MultiscanNode(bool autostart) :
     config{loadDriverConfig(*this)}
 {
     this->createPipeline();
+    this->createAccelerometerCorrection();
     this->startGhostFilter();
     this->createPublishers();
     if (autostart)
@@ -164,6 +165,24 @@ void MultiscanNode::createPipeline()
                 this->config.output.publish_partial_frames},
         [this](const compact::ScanInfo& info, uint64_t receive_time_ns)
         { return this->clockOffset(info.transmit_time_us, receive_time_ns); });
+}
+
+void MultiscanNode::createAccelerometerCorrection()
+{
+    if (!this->config.imu.correct_accelerometer)
+    {
+        return;
+    }
+    this->accelerometer_correction =
+        std::make_unique<AccelerometerCorrection>(this->config.imu.calibration);
+    if (this->config.status_period_s <= 0.)
+    {
+        RCLCPP_ERROR(
+            this->get_logger(),
+            "%sThe accelerometer can't be corrected: it needs the sensor's "
+            "temperature, and diagnostics.status_period is 0.",
+            LOG_PREFIX);
+    }
 }
 
 void MultiscanNode::createPublishers()

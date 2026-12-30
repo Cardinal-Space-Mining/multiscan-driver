@@ -95,7 +95,8 @@ default and units. In short:
   only compare the sensor's settings with these. Invalid values switch apply
   off.
 - **`time.source`:** see [Timestamps](#timestamps).
-- **`imu.*`:** frame, static TF, covariances.
+- **`imu.*`:** frame, static TF, covariances, and the correction of the
+  accelerometer (see [The IMU's accelerometer](#the-imus-accelerometer)).
 - **`diagnostics.status_period`:** how often the device state, temperature and
   contamination are read.
 
@@ -174,10 +175,49 @@ the sensor is synchronised. On firmware 2.3:
 
 Keep `sensor.time_sync.mode: off` with `time.source: estimated`.
 
+## The IMU's accelerometer
+
+The team's multiScan136 (serial 23170008) reads up to 0.95 m/s² on top of the
+true acceleration, which looks like 3 to 5° of tilt. Two things make it more
+than a constant to subtract:
+
+- **It depends on the temperature inside the sensor,** by about 0.1° of tilt
+  per °C, the same way when it warms up and when it cools.
+- **The IMU sometimes corrects itself.** After it was tilted a few times, with
+  rests in between, it takes out the offset of that moment in one step. After
+  that its error still changes with the temperature. Switching the sensor off
+  undoes it. Nothing it sends says that this has happened, and subtracting the
+  offset again would tilt everything the other way.
+
+`imu.accelerometer.correct: true` takes the offset out of `lidar_imu` by the
+sensor's temperature, and watches for the self-correction
+(`src/imu/accelerometer_correction.hpp` says how). On the bench it noticed all
+six recorded ones within 1 to 4 s. If one happened while the robot moves, it
+is noticed when the robot next stands still. If the driver starts later than
+the sensor, it takes about 2 s at rest to tell. If the sensor stands so that
+both states read nearly the same length, it stays "assumed" in `/diagnostics`
+until that changes. **To be sure of the state, switch the sensor on with the
+driver already running,** or start the driver within a minute.
+
+- **Off by default.** Before turning it on, set any offset that the reader of
+  `lidar_imu` takes out itself (cardinal_perception's `imu.accel_offset`) to
+  zero.
+- **It is for one sensor.** With another serial number nothing is corrected.
+- **The orientation in `lidar_imu` isn't corrected.** The sensor works it out
+  from the uncorrected accelerometer, so its roll and pitch are off by the same
+  3 to 5°. Changes of the orientation, and the heading, are fine.
+- The IMU sits (-17, +23.5, -30) mm from the optical origin. While the sensor
+  turns, that adds a little acceleration (0.1 m/s² at 90°/s), which isn't taken
+  out. The correction only judges the state at rest.
+
+The calibration and its data are in csm-dev,
+`notebook/2026-12-lidar-imu`. What it says about 23 to 51 °C was measured;
+beyond that it is carried on.
+
 ## Diagnostics
 
-`/diagnostics` carries six statuses, prefixed `multiscan_driver:`, and a
-seventh, Ghost filter, when it is enabled:
+`/diagnostics` carries six statuses, prefixed `multiscan_driver:`, and
+Accelerometer and Ghost filter when those are enabled:
 
 | Status | Contents |
 |---|---|
@@ -187,6 +227,7 @@ seventh, Ghost filter, when it is enabled:
 | Stream | frames/s, IMU samples/s, lost telegrams, partial, discarded and missed frames, decode errors |
 | Time | source, host − sensor offset, drift, clock restarts |
 | Configuration | settings verified, and each setting that wasn't applied or reads back differently |
+| Accelerometer | whether the IMU corrected itself and how that is known, offset taken out; ERROR if it can't be corrected |
 | Ghost filter | points flagged per frame, delay added and work per frame, frames left unfiltered |
 
 Contamination is only evaluated when `sensor.contamination.strategy` isn't
@@ -210,6 +251,7 @@ Contamination is only evaluated when `sensor.contamination.strategy` isn't
 src/compact/        Compact format decoder and the published point layout
 src/frame_assembler segments -> frames by frame number; time offset applied here
 src/ghost/          ghost point filter: per-segment filtering, its worker thread
+src/imu/            the accelerometer's offset: calibration, noticing self-corrections
 src/net/            batched UDP receive (recvmmsg on Linux, a recvmsg loop on macOS;
                     kernel receive timestamps)
 src/sopas/          CoLa A client, start/stop/status sequence, sensor settings
@@ -241,6 +283,11 @@ sensor. CI runs the same on Jazzy and Lyrical (`.github/`).
   exactly the probabilities of the whole frame classified at once, on the
   captures, with 30-tree cuts of the models (`test/data/ghost_*`), and that
   the default models in `models/` load and fit the sensor.
+- `test_accelerometer_correction` runs the correction on recordings of the
+  IMU (`test/data/imu_*`) and on a made-up one that warms up.
+- `replay_accelerometer RECORDING.csv.gz` (not a test) prints when the
+  correction thinks the IMU corrected itself. The format is in
+  `test/support/imu_recording.hpp`.
 - `bench_decoder` (not a test) times decoding on the captures. A full
   revolution takes ~0.1 ms with the default layers.
 

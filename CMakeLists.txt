@@ -23,6 +23,7 @@ add_library(multiscan_core STATIC
     "src/frame_assembler.cpp"
     "src/ghost/ghost_filter.cpp"
     "src/ghost/ghost_filter_worker.cpp"
+    "src/imu/accelerometer_correction.cpp"
     "src/net/udp_receiver.cpp"
     "src/sopas/cola_client.cpp"
     "src/sopas/sensor_session.cpp"
@@ -90,6 +91,15 @@ if(BUILD_TESTING)
 
     ament_add_gtest(test_ghost_filter "test/test_ghost_filter.cpp")
     target_link_libraries(test_ghost_filter multiscan_test_support)
+
+    ament_add_gtest(test_accelerometer_correction
+        "test/test_accelerometer_correction.cpp")
+    target_link_libraries(test_accelerometer_correction multiscan_test_support)
+
+    # not a test: what the accelerometer correction makes of IMU recordings
+    # (replay_accelerometer RECORDING.csv.gz [...])
+    add_executable(replay_accelerometer "test/replay_accelerometer.cpp")
+    target_link_libraries(replay_accelerometer multiscan_test_support)
 
     # not a test: decoder timing on the captures
     add_executable(bench_decoder "test/bench_decoder.cpp")

@@ -50,6 +50,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include "ghost/ghost_filter.hpp"
+#include "imu/accelerometer_correction.hpp"
 #include "sopas/sensor_settings.hpp"
 
 
@@ -102,6 +103,11 @@ public:
         std::array<double, 3> orientation_covariance{};
         std::array<double, 3> angular_velocity_covariance{};
         std::array<double, 3> linear_acceleration_covariance{};
+        /* Take the accelerometer's offset out (AccelerometerCorrection). */
+        bool correct_accelerometer{false};
+        /* The sensor the calibration belongs to; "": any. */
+        std::string calibrated_serial;
+        AccelerometerCalibration calibration;
     };
 
     struct GhostFilterSettings

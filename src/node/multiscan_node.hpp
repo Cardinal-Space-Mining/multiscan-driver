@@ -72,6 +72,7 @@
 #include "compact/decoder.hpp"
 #include "frame_assembler.hpp"
 #include "ghost/ghost_filter_worker.hpp"
+#include "imu/accelerometer_correction.hpp"
 #include "net/udp_receiver.hpp"
 #include "node/diagnostics.hpp"
 #include "node/driver_config.hpp"
@@ -125,6 +126,7 @@ protected:
     void createPipeline();
     void createPublishers();
     void publishImuTransform();
+    void createAccelerometerCorrection();
     void startGhostFilter();
     std::unique_ptr<GhostFilter> loadGhostFilter(std::string& model_path);
     void failGhostFilter(const std::string& reason);
@@ -143,6 +145,8 @@ protected:
         std::span<const uint8_t> datagram,
         uint64_t receive_time_ns);
     void handleImu(std::span<const uint8_t> datagram, uint64_t receive_time_ns);
+    /* Does nothing unless imu.accelerometer.correct is on. */
+    void correctAccelerometer(compact::ImuSample& sample);
     void forwardFrames();
     /* host - sensor clock offset (ns) for a scan telegram, per time.source;
      * every telegram also feeds the clock estimator. */
@@ -154,6 +158,8 @@ protected:
         const sopas::StartReport& report,
         const std::string& stream_host,
         bool started);
+    /* The calibration belongs to one sensor only. */
+    void checkCalibratedSensor(const std::string& serial);
     void stopStreaming();
     void recordDisconnect(bool sopas_lost);
     void waitBeforeRestart();
@@ -179,6 +185,11 @@ protected:
     ClockEstimator clock_estimator;
     sopas::SensorStatus last_sensor_status;
     bool has_last_sensor_status{false};
+
+    // --- Accelerometer (imu.accelerometer.correct) ---------------------------
+    // Receive thread only, after the constructor
+    std::unique_ptr<AccelerometerCorrection> accelerometer_correction;
+    bool is_calibrated_sensor{false};
 
     // --- Publishing ----------------------------------------------------------
     SharedPub<PointCloudMsg> scan_publisher;

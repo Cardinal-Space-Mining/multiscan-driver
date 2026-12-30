@@ -31,6 +31,23 @@
       orientation_covariance: [0.0, 0.0, 0.0]
       angular_velocity_covariance: [0.0, 0.0, 0.0]
       linear_acceleration_covariance: [0.0, 0.0, 0.0]
+      # Takes the accelerometer's offset out of lidar_imu (README, "The IMU's
+      # accelerometer"). Uncorrected it looks like 3 to 5 deg of tilt. Needs
+      # diagnostics.status_period > 0 for the temperature. Whatever reads
+      # lidar_imu must then not take an offset out itself.
+      accelerometer:
+        correct: false
+        # The calibration belongs to one sensor: with another serial number
+        # nothing is corrected. "" = any sensor
+        serial: "23170008"
+        # reading = scale * acceleration + offset + per_degree * d +
+        #   per_degree_squared * d^2, d = internal temperature - temperature_c;
+        #   m/s^2 and C, x y z of the sensor
+        temperature_c: 46.7
+        offset: [0.449, -0.159, -0.242]
+        per_degree: [-0.0155, 0.0022, 0.0068]
+        per_degree_squared: [-0.000109, -0.000041, -0.000056]
+        scale: [0.998, 1.0079, 1.0025]
 
     diagnostics:
       status_period: 2.0        # s between device state/temperature/contamination reads (0 = off)
