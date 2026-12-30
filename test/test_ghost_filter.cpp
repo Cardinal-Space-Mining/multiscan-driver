@@ -114,6 +114,16 @@ float artifactOf(
         layout.offset(Field::Artifact));
 }
 
+bool isMarked(
+    const FrameAssembler::Frame& frame,
+    uint32_t point,
+    const PointLayout& layout)
+{
+    return loadField<float>(
+               pointAt(frame, point, layout),
+               layout.offset(Field::Ghost)) > 0.f;
+}
+
 bool isHighResolutionLayer(uint32_t layer) { return layer == 5 || layer == 13; }
 
 FrameAssembler::ClockOffset noClockOffset()
@@ -394,16 +404,9 @@ TEST(GhostFilter, PartialFramesFromNarrowedOutputRange)
 
 // --- Modes -------------------------------------------------------------------
 
-TEST(GhostFilter, DropRemovesExactlyTheFlaggedPoints)
+/* A threshold that flags a good share of points with this small model. */
+double flaggingThreshold(const CaptureRun& annotated, const PointLayout& layout)
 {
-    const PointLayout layout = layoutWithArtifact();
-    const uint32_t point_step = layout.pointStep();
-
-    // a threshold that flags a good share of points with this small model
-    GhostFilter annotating(
-        artifact_filter::Model::load(FULL_MODEL),
-        {.mode = GhostFilter::Mode::Annotate});
-    const CaptureRun annotated = runCapture(LIVE_CAPTURE, layout, annotating);
     std::vector<float> probabilities;
     for (const FrameAssembler::Frame& frame : annotated.filtered)
     {
@@ -417,7 +420,18 @@ TEST(GhostFilter, DropRemovesExactlyTheFlaggedPoints)
         }
     }
     std::sort(probabilities.begin(), probabilities.end());
-    const double threshold = probabilities[probabilities.size() * 9 / 10];
+    return probabilities[probabilities.size() * 9 / 10];
+}
+
+TEST(GhostFilter, DropRemovesExactlyTheFlaggedPoints)
+{
+    const PointLayout layout = layoutWithArtifact();
+    const uint32_t point_step = layout.pointStep();
+    GhostFilter annotating(
+        artifact_filter::Model::load(FULL_MODEL),
+        {.mode = GhostFilter::Mode::Annotate});
+    const CaptureRun annotated = runCapture(LIVE_CAPTURE, layout, annotating);
+    const double threshold = flaggingThreshold(annotated, layout);
 
     GhostFilter dropping(
         artifact_filter::Model::load(FULL_MODEL),
@@ -452,6 +466,57 @@ TEST(GhostFilter, DropRemovesExactlyTheFlaggedPoints)
         total_dropped += flagged;
     }
     EXPECT_GT(total_dropped, 100u);
+}
+
+TEST(GhostFilter, MarkedPointsAreTheDroppedOnes)
+{
+    std::string error;
+    const PointLayout annotated_layout = layoutWithArtifact();
+    const PointLayout layout = *PointLayout::fromNames(
+        {"x", "y", "z", "intensity", "layer", "index", "ghost"},
+        error);
+    const uint32_t point_step = layout.pointStep();
+    GhostFilter annotating(
+        artifact_filter::Model::load(FULL_MODEL),
+        {.mode = GhostFilter::Mode::Annotate});
+    const double threshold = flaggingThreshold(
+        runCapture(LIVE_CAPTURE, annotated_layout, annotating),
+        annotated_layout);
+
+    GhostFilter marking(
+        artifact_filter::Model::load(FULL_MODEL),
+        {.mode = GhostFilter::Mode::Mark, .threshold = threshold});
+    GhostFilter dropping(
+        artifact_filter::Model::load(FULL_MODEL),
+        {.mode = GhostFilter::Mode::Drop, .threshold = threshold});
+    const CaptureRun marked = runCapture(LIVE_CAPTURE, layout, marking);
+    const CaptureRun dropped = runCapture(LIVE_CAPTURE, layout, dropping);
+    ASSERT_EQ(marked.filtered.size(), dropped.filtered.size());
+    size_t total_marked = 0;
+    for (size_t k = 0; k < marked.filtered.size(); k++)
+    {
+        const FrameAssembler::Frame& frame = marked.filtered[k];
+        ASSERT_EQ(frame.num_points, marked.raw[k].num_points);
+        std::vector<uint8_t> unmarked;
+        uint32_t flagged = 0;
+        for (uint32_t point = 0; point < frame.num_points; point++)
+        {
+            if (isMarked(frame, point, layout))
+            {
+                flagged++;
+                continue;
+            }
+            const uint8_t* first_byte = pointAt(frame, point, layout);
+            unmarked.insert(
+                unmarked.end(),
+                first_byte,
+                first_byte + point_step);
+        }
+        EXPECT_EQ(marked.results[k].points_flagged, flagged);
+        EXPECT_EQ(unmarked, dropped.filtered[k].data) << "frame " << k;
+        total_marked += flagged;
+    }
+    EXPECT_GT(total_marked, 100u);
 }
 
 

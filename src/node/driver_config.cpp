@@ -217,20 +217,22 @@ void readGhostFilter(
         reader.text("ghost_filter.fallback_model_file", "artifact_xyz");
     out.mode = reader.choice<GhostFilter::Mode>(
         "ghost_filter.mode",
-        "drop",
+        "mark",
         [](const std::string& value) -> std::optional<GhostFilter::Mode>
         {
-            if (value == "drop")
+            for (const GhostFilter::Mode mode :
+                 {GhostFilter::Mode::Mark,
+                  GhostFilter::Mode::Annotate,
+                  GhostFilter::Mode::Drop})
             {
-                return GhostFilter::Mode::Drop;
-            }
-            if (value == "annotate")
-            {
-                return GhostFilter::Mode::Annotate;
+                if (value == ghostFilterModeName(mode))
+                {
+                    return mode;
+                }
             }
             return std::nullopt;
         },
-        "drop or annotate");
+        "mark, annotate or drop");
     out.threshold = reader.real("ghost_filter.threshold", -1.);
     out.early_exit = reader.flag("ghost_filter.early_exit", true);
 }
@@ -382,6 +384,23 @@ void readSensorSettings(rclcpp::Node& node, DriverConfig& config)
     }
 }
 
+/* Makes sure that the clouds have the fields the ghost filter writes. */
+void addGhostFilterFields(DriverConfig& config)
+{
+    const GhostFilter::Mode mode = config.ghost_filter.mode;
+    if (!config.ghost_filter.enabled || mode == GhostFilter::Mode::Drop)
+    {
+        return;
+    }
+    // naming a field twice does no harm
+    std::vector<std::string>& fields = config.output.point_fields;
+    fields.push_back("ghost");
+    if (mode == GhostFilter::Mode::Annotate)
+    {
+        fields.push_back("artifact");
+    }
+}
+
 }  // namespace
 
 
@@ -396,6 +415,20 @@ const char* timeSourceName(TimeSource source)
             return "sensor";
         case TimeSource::Receive:
             return "receive";
+    }
+    return "?";
+}
+
+const char* ghostFilterModeName(GhostFilter::Mode mode)
+{
+    switch (mode)
+    {
+        case GhostFilter::Mode::Mark:
+            return "mark";
+        case GhostFilter::Mode::Annotate:
+            return "annotate";
+        case GhostFilter::Mode::Drop:
+            return "drop";
     }
     return "?";
 }
@@ -421,14 +454,7 @@ DriverConfig loadDriverConfig(rclcpp::Node& node)
 
     readSensorSettings(node, config);
 
-    // annotating needs somewhere to put the probabilities
-    std::vector<std::string>& fields = config.output.point_fields;
-    if (config.ghost_filter.enabled &&
-        config.ghost_filter.mode == GhostFilter::Mode::Annotate &&
-        std::find(fields.begin(), fields.end(), "artifact") == fields.end())
-    {
-        fields.push_back("artifact");
-    }
+    addGhostFilterFields(config);
     if (config.time_source == TimeSource::Sensor &&
         config.sensor.time_sync.mode == sopas::TimeSyncMode::Off)
     {

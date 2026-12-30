@@ -276,7 +276,8 @@ ScanDecoder::ScanDecoder(const PointLayout& layout, DecodeOptions options) :
         .index = layout.offset(Field::Index),
         .time = layout.offset(Field::Time),
         .reflective = layout.offset(Field::Reflective),
-        .artifact = layout.offset(Field::Artifact)}
+        .artifact = layout.offset(Field::Artifact),
+        .ghost = layout.offset(Field::Ghost)}
 {
 }
 
@@ -627,6 +628,7 @@ void ScanDecoder::writeModulePoints(
                 point,
                 field.artifact,
                 -1.f);  // set by the ghost filter
+            store<float>(point, field.ghost, 0.f);  // set by the ghost filter
         }
     }
 }

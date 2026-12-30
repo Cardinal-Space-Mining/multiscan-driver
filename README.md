@@ -67,6 +67,7 @@ always packed in this order:
 | `tl` `th` | uint32 | low and high halves of the point's time: µs, host clock |
 | `reflective` | float32 | 1 if the sensor flagged a reflector |
 | `artifact` | float32 | ghost filter probability, -1 = not classified; only with `ghost_filter.mode: annotate` (or listed in `output.point_fields`) |
+| `ghost` | float32 | 1 if the ghost filter flagged the point, else 0; only with `ghost_filter.mode: mark` or `annotate` (or listed in `output.point_fields`) |
 
 Clouds are dense, `height` 1. Beams without a return have range 0, and so do
 beams outside a narrowed output range when the sensor zero-fills them. The
@@ -104,9 +105,19 @@ default and units. In short:
 `ghost_filter.*` runs a ghost point (artifact) classifier on every frame.
 The models were trained with [ghost-ml](https://github.com/S1ink/ghost-ml),
 a separate project (not part of the LANCE workspace) for labelling recorded
-bags and training on them. Using the filter doesn't need it. `mode: drop` removes the points
-it flags, so clouds get smaller; `mode: annotate` keeps all of them and adds
-the field `artifact` with each point's probability.
+bags and training on them. Using the filter doesn't need it. `ghost_filter.mode` says
+what happens to the points it flags:
+
+| Mode | Points | Fields added |
+|---|---|---|
+| `mark` (default) | all kept | `ghost`: 1 for flagged points, else 0 |
+| `annotate` | all kept | `ghost`, and `artifact` with each point's probability |
+| `drop` | flagged ones removed, so clouds get smaller | |
+
+With `mark`, bags keep everything the sensor saw, and whoever reads the cloud
+has to skip the points with `ghost` over 0. cardinal-perception and
+net-adapter do. They need no threshold of their own: it is applied here.
+`annotate` is for choosing one.
 
 Turning it on needs no other settings: the driver ships two models in
 `models/` and installs them. `model_file` and `fallback_model_file` take
@@ -134,7 +145,7 @@ once. Without early exit a frame takes ~50 ms on one core.
 If the filter falls more than two frames behind, frames are published
 unfiltered until it catches up (counted in `/diagnostics`). The model file
 must be for this sensor (14 layers, 360 columns, 20 Hz); the high-resolution
-layers are not part of its grid and their points are never dropped. With
+layers are not part of its grid and their points are never flagged. With
 `sensor.interlaced` the filter doesn't run.
 
 The classifier is `include/multiscan_driver/artifact_filter/` (header only,

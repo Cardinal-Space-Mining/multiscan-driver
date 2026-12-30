@@ -71,6 +71,7 @@ constexpr std::array<FieldFormat, NUM_FIELDS> FIELD_FORMATS = {
      {"time", 8, POINT_FIELD_UINT32},  // published as "tl" + "th"
         {"reflective", 4, POINT_FIELD_FLOAT32},
      {"artifact", 4, POINT_FIELD_FLOAT32},
+     {"ghost", 4, POINT_FIELD_FLOAT32},
      }
 };
 
@@ -110,6 +111,7 @@ PointLayout PointLayout::all()
     FieldFlags enabled;
     enabled.fill(true);
     enabled[static_cast<size_t>(Field::Artifact)] = false;
+    enabled[static_cast<size_t>(Field::Ghost)] = false;
     return PointLayout{enabled};
 }
 

@@ -53,8 +53,10 @@
       # a path, or the name of a model in models/ (installed with the driver)
       model_file: "artifact_full"           # range and intensity
       fallback_model_file: "artifact_xyz"   # range only; if model_file can't be loaded
-      mode: "drop"              # drop: remove flagged points | annotate: add field "artifact"
-                                #   (probability, -1 = not classified) and keep every point
+      mode: "mark"              # mark: keep every point and add field "ghost" (1 = flagged,
+                                #   else 0), for the readers to skip | annotate: also add
+                                #   "artifact" (probability, -1 = not classified) | drop:
+                                #   remove flagged points
       threshold: -1.0           # flag from this probability; < 0 = the model's own (0.3)
       early_exit: true          # needed on one core: without it a frame takes ~50 ms
 

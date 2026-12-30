@@ -78,6 +78,11 @@ template<typename T> T loadField(const uint8_t* point, int32_t offset)
     return value;
 }
 
+void storeFloat(uint8_t* destination, float value)
+{
+    std::memcpy(destination, &value, sizeof(value));
+}
+
 bool isHighResolutionLayer(uint32_t layer)
 {
     return layer == HIGH_RESOLUTION_LAYER_A || layer == HIGH_RESOLUTION_LAYER_B;
@@ -341,7 +346,7 @@ GhostFilter::Result GhostFilter::finishFrame(
     }
     else
     {
-        this->annotate(state, frame, layout, result);
+        this->mark(state, frame, layout, result);
     }
     result.filtered = true;
     return result;
@@ -362,8 +367,9 @@ bool GhostFilter::runsFitFrame(
     return true;
 }
 
-/* Writes every classified point's probability to the artifact field. */
-void GhostFilter::annotate(
+/* Writes the verdict on every point to the ghost field and its probability to
+ * the artifact field, each if the layout has it. */
+void GhostFilter::mark(
     const FrameState& state,
     FrameAssembler::Frame& frame,
     const PointLayout& layout,
@@ -371,22 +377,27 @@ void GhostFilter::annotate(
 {
     const uint32_t frame_step = layout.pointStep();
     const int32_t artifact_offset = layout.offset(Field::Artifact);
+    const int32_t ghost_offset = layout.offset(Field::Ghost);
     size_t probability_index = 0;
     for (const PointRun& run : state.runs)
     {
         for (uint32_t i = 0; i < run.num_points; i++, probability_index++)
         {
             const float probability = state.probability[probability_index];
+            const bool is_ghost = probability >= this->flag_threshold;
             result.points_classified += (probability >= 0.f);
-            result.points_flagged += (probability >= this->flag_threshold);
+            result.points_flagged += is_ghost;
+
+            uint8_t* point =
+                frame.data.data() +
+                static_cast<size_t>(run.first_frame_point + i) * frame_step;
             if (artifact_offset >= 0)
             {
-                const size_t frame_point = run.first_frame_point + i;
-                std::memcpy(
-                    frame.data.data() + frame_point * frame_step +
-                        artifact_offset,
-                    &probability,
-                    sizeof(probability));
+                storeFloat(point + artifact_offset, probability);
+            }
+            if (ghost_offset >= 0)
+            {
+                storeFloat(point + ghost_offset, is_ghost ? 1.f : 0.f);
             }
         }
     }

@@ -425,10 +425,7 @@ StatusMsg DiagnosticsReporter::ghostFilterStatus(const Period& period) const
     }
 
     addValue(status, "Model", ghost.model);
-    addValue(
-        status,
-        "Mode",
-        ghost.mode == GhostFilter::Mode::Drop ? "drop" : "annotate");
+    addValue(status, "Mode", ghostFilterModeName(ghost.mode));
     addValue(status, "Threshold", formatNumber("%.3f", ghost.threshold));
     addValue(
         status,

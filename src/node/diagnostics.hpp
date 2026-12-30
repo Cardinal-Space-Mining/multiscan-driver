@@ -70,7 +70,7 @@ public:
         bool running{false};
         std::string error;  // why it isn't running
         std::string model;  // description, e.g. "full (<path>)"
-        GhostFilter::Mode mode{GhostFilter::Mode::Drop};
+        GhostFilter::Mode mode{GhostFilter::Mode::Mark};
         double threshold{0.};
         bool early_exit_active{false};
         bool model_has_checkpoints{false};
