@@ -193,9 +193,9 @@ being 5 ms late. `imu.arrival_delay_ms: 0.0` brings them back.
   adapters were compared.
 - **How it was measured:** by turning the sensor on a chair, in three runs with
   a power cycle before each, the last on another adapter. Timed like this, the
-  orientation was 0.0, 0.0 and 0.2 ms late, and between -0.1 and 0.2 all the
-  time. By the sensor's stamps it was 5.6, 5.0 and 5.0 ms late, and between 3.5
-  and 8.9. That is one sensor with firmware 2.3 (csm-dev,
+  orientation was 0.02, 0.05 and 0.15 ms late, and within 0.2 ms all the time.
+  By the sensor's stamps it was 5.6, 5.0 and 5.0 ms late, and between 3.5 and
+  8.9. That is one sensor with firmware 2.3 (csm-dev,
   `notebook/2026-12-lidar-imu`, which also has the script).
 - **Recordings made before the driver did this** have stamps about 5 ms later,
   and straying.
