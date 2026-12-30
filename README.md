@@ -95,7 +95,7 @@ default and units. In short:
   only compare the sensor's settings with these. Invalid values switch apply
   off.
 - **`time.source`:** see [Timestamps](#timestamps).
-- **`imu.*`:** frame, static TF, time offset (see [Timestamps](#timestamps)),
+- **`imu.*`:** frame, static TF, arrival delay (see [Timestamps](#timestamps)),
   covariances, and the correction of the accelerometer (see [The IMU's accelerometer](#the-imus-accelerometer)).
 - **`diagnostics.status_period`:** how often the device state, temperature and
   contamination are read.
