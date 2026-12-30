@@ -378,10 +378,12 @@ StatusMsg DiagnosticsReporter::timeStatus(const Period& period) const
         formatNumber("%.0f", state.clock.block_max_delay_ns * 1e-3));
     addValue(
         status,
-        "IMU time offset [ms]",
+        "IMU arrival delay [ms]",
         this->config.time_source == TimeSource::Receive
             ? "none, stamped on arrival"
-            : formatNumber("%.1f", this->config.imu.time_offset_ms));
+        : this->config.imu.arrival_delay_ms > 0.
+            ? formatNumber("%.1f", this->config.imu.arrival_delay_ms)
+            : "none, stamped by the sensor");
     addValue(status, "Clock restarts", std::to_string(state.clock.restarts));
     addValue(status, "Clock steps", std::to_string(state.clock.steps));
     return status;

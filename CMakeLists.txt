@@ -24,6 +24,7 @@ add_library(multiscan_core STATIC
     "src/ghost/ghost_filter.cpp"
     "src/ghost/ghost_filter_worker.cpp"
     "src/imu/accelerometer_correction.cpp"
+    "src/imu/imu_timing.cpp"
     "src/net/udp_receiver.cpp"
     "src/sopas/cola_client.cpp"
     "src/sopas/sensor_session.cpp"

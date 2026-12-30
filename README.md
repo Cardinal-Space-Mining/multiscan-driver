@@ -158,14 +158,15 @@ checks it against the whole-frame result. Use it to judge a new machine.
 |---|---|
 | `lidar_scan` stamp | first beam of the sweep. The last one is 50 ms later, and the scan is published about 53 ms after its stamp (58 with the ghost filter) |
 | `tl`, `th` of a point | its own beam |
-| `lidar_imu` stamp | the moment of `orientation`, ± 1.7 ms |
+| `lidar_imu` stamp | the moment of `orientation`, within about 0.3 ms |
 | `angular_velocity` | the mean over the 9.9 ms before the stamp, so its middle is 5 ms before it |
 | `linear_acceleration` | about 2 ms before the stamp, ± 4 ms |
 
-**The driver moves the IMU's stamps by `imu.time_offset_ms`, -5.4 by default.**
-The sensor stamps its samples that much later than its laser sees the same
-movement. A message has only one stamp, so it goes to the orientation. The
-other two are left to whoever needs them more exactly:
+**The driver works out the IMU's stamps from when its messages arrive,** not
+from the time the sensor writes into them. A message arrives
+`imu.arrival_delay_ms`, 10.5 ms, after the moment of its orientation. It has
+only one stamp, so that goes to the orientation. The other two are left to
+whoever needs them more exactly:
 
 - **How far did it turn between two times?** Interpolate the orientation at
   those times. Nothing has to be compensated. cardinal_perception does this.
@@ -176,27 +177,36 @@ other two are left to whoever needs them more exactly:
   it would look 5 ms late.
 - **The acceleration** is only good for gravity, averaged over a second or so.
   There the time doesn't matter.
-- **A scan arrives before the IMU samples of its end.** A sample is published 8
-  to 14 ms after its stamp, so when a scan comes out, the last 5 to 21 ms of
+- **A scan arrives before the IMU samples of its end.** A sample is published
+  10.5 ms after its stamp, so when a scan comes out, the last 8 to 18 ms of
   its sweep have none yet. Carry the turning on, or wait for the next samples.
 
-The ± 1.7 ms (one standard deviation, at most 4 seen) can't be taken out by a
-fixed offset: the sensor samples evenly, but the time it writes down strays
-from that over tens of seconds. At 60°/s it is 0.1°.
+**Why not the sensor's own stamps?** The IMU samples on an even beat, and its
+messages arrive on one, to 0.1 ms. But the times written into them stray from
+that beat by 1 to 3 ms (one standard deviation) over tens of seconds, on top of
+being 5 ms late. `imu.arrival_delay_ms: 0.0` brings them back.
 
-The offset was measured on one sensor (firmware 2.3) by turning it on a chair,
-in four runs with a power cycle before each: 5.5, 3.7, 5.8 and 6.4 ms
-(csm-dev, `notebook/2026-12-lidar-imu`, which also has the script). Recordings
-made before the driver did this have stamps 5.4 ms later. `/diagnostics`, Time,
-shows the offset in use.
+- **Single messages come late,** by up to 8 ms. So the arrival is smoothed over
+  the last quarter of a second (`src/imu/imu_timing.hpp`).
+- **The network should hardly matter:** scans are timed by the arrival of their
+  telegrams too, so what the way adds to both cancels out. Only two USB network
+  adapters were compared.
+- **How it was measured:** by turning the sensor on a chair, in three runs with
+  a power cycle before each, the last on another adapter. Timed like this, the
+  orientation was 0.0, 0.0 and 0.2 ms late, and between -0.1 and 0.2 all the
+  time. By the sensor's stamps it was 5.6, 5.0 and 5.0 ms late, and between 3.5
+  and 8.9. That is one sensor with firmware 2.3 (csm-dev,
+  `notebook/2026-12-lidar-imu`, which also has the script).
+- **Recordings made before the driver did this** have stamps about 5 ms later,
+  and straying.
 
 ### The sensor's clock
 
 The sensor's clock counts from power-up and drifts by a few ppm against the
 host. Every scan telegram carries its send time, and the kernel stamps when it
 arrived. `time.source: estimated` (the default) fits the host − sensor offset
-and drift to the lower edge of those pairs (`src/time_sync.hpp`) and maps all
-sensor times through it. The stamps then keep the sensor's exact spacing:
+and drift to the lower edge of those pairs (`src/time_sync.hpp`) and maps the
+scans' times through it. The stamps then keep the sensor's exact spacing:
 scans come 50.000 ms apart with ~10 µs spread, where receive times spread
 ~120 µs. A sensor reboot or clock step is detected and the fit restarts.
 
@@ -206,7 +216,7 @@ without a synchronised sensor clock, but on a direct link it should be well
 under a millisecond.
 
 `time.source: receive` uses each telegram's arrival time (jittery). An IMU
-message is then stamped on arrival, without `imu.time_offset_ms`.
+message is then stamped on arrival, without `imu.arrival_delay_ms`.
 `time.source: sensor` uses the sensor clock as is, which only makes sense if
 the sensor is synchronised. On firmware 2.3:
 
@@ -269,7 +279,7 @@ Accelerometer and Ghost filter when those are enabled:
 | Sensor | device state (`DevSta`: WARN unless normal, ERROR for recoverable or fatal error), internal temperature |
 | Contamination | warning / error of the optics cover monitoring, state of each 30° sector |
 | Stream | frames/s, IMU samples/s, lost telegrams, partial, discarded and missed frames, decode errors |
-| Time | source, host − sensor offset, drift, IMU time offset, clock restarts |
+| Time | source, host − sensor offset, drift, IMU arrival delay, clock restarts |
 | Configuration | settings verified, and each setting that wasn't applied or reads back differently |
 | Accelerometer | whether the IMU corrected itself and how that is known, offset taken out; ERROR if it can't be corrected |
 | Ghost filter | points flagged per frame, delay added and work per frame, frames left unfiltered |
@@ -296,7 +306,7 @@ src/compact/        Compact format decoder and the published point layout
 src/frame_assembler segments -> frames by frame number; time offset applied here
 src/ghost/          ghost point filter: per-segment filtering, its worker thread
 src/imu/            the accelerometer's offset: calibration, noticing self-corrections;
-                    the IMU's time offset (imu_timing)
+                    when IMU samples were measured (imu_timing)
 src/net/            batched UDP receive (recvmmsg on Linux, a recvmsg loop on macOS;
                     kernel receive timestamps)
 src/sopas/          CoLa A client, start/stop/status sequence, sensor settings
@@ -330,7 +340,8 @@ sensor. CI runs the same on Jazzy and Lyrical (`.github/`).
   the default models in `models/` load and fit the sensor.
 - `test_accelerometer_correction` runs the correction on recordings of the
   IMU (`test/data/imu_*`) and on a made-up one that warms up.
-- `test_imu_timing` checks the shifted IMU stamps on the captures.
+- `test_imu_timing` checks the IMU's stamps on made-up telegrams, whose own
+  stamps stray and which come late, and on the captures.
 - `replay_accelerometer RECORDING.csv.gz` (not a test) prints when the
   correction thinks the IMU corrected itself. The format is in
   `test/support/imu_recording.hpp`.

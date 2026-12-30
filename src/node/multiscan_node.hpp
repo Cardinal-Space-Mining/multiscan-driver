@@ -134,6 +134,8 @@ protected:
     // --- Publishing (multiscan_node.cpp) -------------------------------------
     void publishFrame(FrameAssembler::Frame& frame);
     void publishImu(const compact::ImuSample& sample, uint64_t receive_time_ns);
+    /* header.stamp of an IMU sample (ns), per time.source. */
+    uint64_t imuStampNs(uint64_t sample_time_us, uint64_t receive_time_ns);
     void publishDiagnostics();
 
     // --- Receive thread (receive_loop.cpp) -----------------------------------
@@ -183,6 +185,7 @@ protected:
     UdpReceiver receiver;
     sopas::ColaClient sopas_client;
     ClockEstimator clock_estimator;
+    ImuTiming imu_timing;
     sopas::SensorStatus last_sensor_status;
     bool has_last_sensor_status{false};
 

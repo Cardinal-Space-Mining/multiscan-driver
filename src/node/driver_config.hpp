@@ -101,8 +101,9 @@ public:
     {
         std::string frame_id;  // "": the lidar frame
         bool publish_tf{true};
-        /* Added to the time in the telegram (imu_timing.hpp). */
-        double time_offset_ms{IMU_TIME_OFFSET_MS};
+        /* How long after the moment of its orientation a sample arrives
+         * (imu_timing.hpp). 0: go by the time in the telegram instead. */
+        double arrival_delay_ms{IMU_ARRIVAL_DELAY_MS};
         std::array<double, 3> orientation_covariance{};
         std::array<double, 3> angular_velocity_covariance{};
         std::array<double, 3> linear_acceleration_covariance{};

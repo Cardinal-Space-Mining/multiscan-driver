@@ -37,102 +37,184 @@
 *                                                                              *
 *******************************************************************************/
 
-/*  The IMU's time offset (src/imu/imu_timing.hpp) on a capture of the sensor,
- *  mapped to the host clock the way the node does it.
+/*  The time of IMU samples (src/imu/imu_timing.hpp), on made-up telegrams whose
+ *  stamps stray like the sensor's, and on captures of the sensor.
  */
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 #include "compact/decoder.hpp"
 #include "imu/imu_timing.hpp"
 #include "support/compact_packet.hpp"
 #include "support/mscap.hpp"
-#include "time_sync.hpp"
 
 using namespace ms_test;
+using multiscan::ImuTiming;
 namespace compact = multiscan::compact;
 
 namespace
 {
 
-struct StampedSample
+constexpr double PERIOD_MS = 9.9;
+constexpr uint64_t HOST_START_NS = 1'798'000'000'000'000'000;
+constexpr uint64_t SENSOR_START_US = 5'000'000;
+
+/* A sample of a made-up IMU that measures on an even beat. */
+struct Telegram
 {
+    uint64_t moment_ns{0};  // host clock
     uint64_t receive_time_ns{0};
-    uint64_t stamp_ns{0};
+    uint64_t time_us{0};  // sensor clock, straying
 };
 
-/* The host time stamps of a capture's IMU samples. */
-std::vector<StampedSample> stampSamples(
-    const std::string& capture,
-    int64_t offset_us)
+/* The stamp strays by 3 ms within 20 s, twice as fast as mostly seen. */
+Telegram makeTelegram(int number, double late_ms = 0.)
 {
-    multiscan::ClockEstimator clock;
-    std::vector<StampedSample> stamped;
-    for (const CapturedDatagram& datagram : readCapture(fixture(capture)))
-    {
-        if (const auto scan = parseScan(datagram.data))
-        {
-            clock.add(scan->transmit_time_us, datagram.receive_time_ns);
-            continue;
-        }
-        compact::ImuSample sample;
-        if (!clock.valid() ||
-            compact::decodeImu(datagram.data, sample) != compact::Error::None)
-        {
-            continue;
-        }
-        multiscan::shiftTime(sample, offset_us);
-        stamped.push_back(
-            {datagram.receive_time_ns,
-             clock.toHostNs(sample.time_us, datagram.receive_time_ns)});
-    }
-    return stamped;
+    const double moment_ms = number * PERIOD_MS;
+    const double strays_ms = 3. * std::sin(2. * M_PI * moment_ms / 20'000.);
+    const double arrival_ms =
+        moment_ms + multiscan::IMU_ARRIVAL_DELAY_MS + late_ms;
+    return {
+        .moment_ns = HOST_START_NS +
+                     static_cast<uint64_t>(std::llround(moment_ms * 1e6)),
+        .receive_time_ns = HOST_START_NS + static_cast<uint64_t>(
+                                               std::llround(arrival_ms * 1e6)),
+        .time_us = SENSOR_START_US + static_cast<uint64_t>(std::llround(
+                                         (moment_ms + strays_ms) * 1e3))};
+}
+
+double differenceMs(uint64_t time_ns, uint64_t other_ns)
+{
+    return static_cast<double>(
+               static_cast<int64_t>(time_ns) - static_cast<int64_t>(other_ns)) *
+           1e-6;
 }
 
 }  // namespace
 
 
-TEST(ImuTiming, StampsAreEarlierByTheOffset)
+TEST(ImuTiming, FollowsTheBeatNotTheStamps)
 {
-    const auto as_sent = stampSamples("live_1echo.mscap.gz", 0);
-    const auto shifted = stampSamples("live_1echo.mscap.gz", -5400);
-    ASSERT_GT(as_sent.size(), 15u);
-    ASSERT_EQ(as_sent.size(), shifted.size());
-    for (size_t i = 0; i < as_sent.size(); i++)
+    ImuTiming timing;
+    double worst_ms = 0.;
+    for (int number = 0; number < 6000; number++)
     {
-        EXPECT_EQ(as_sent[i].stamp_ns - shifted[i].stamp_ns, 5'400'000u);
+        const Telegram telegram = makeTelegram(number);
+        const uint64_t moment_ns =
+            timing.momentNs(telegram.time_us, telegram.receive_time_ns);
+        worst_ms = std::max(
+            worst_ms,
+            std::abs(differenceMs(moment_ns, telegram.moment_ns)));
+    }
+    // it lags by up to 18 telegrams, in which the stamps stray by 0.17 ms
+    EXPECT_LT(worst_ms, 0.2);
+}
+
+TEST(ImuTiming, LateTelegramsHardlyMatter)
+{
+    ImuTiming timing;
+    uint64_t last_ns = 0;
+    for (int number = 0; number < 6000; number++)
+    {
+        // every 7th is 8 ms late, and now and then 14 in a row are
+        const bool is_late = number % 7 == 3 || number % 500 >= 486;
+        const Telegram telegram = makeTelegram(number, is_late ? 8. : 0.);
+        const uint64_t moment_ns =
+            timing.momentNs(telegram.time_us, telegram.receive_time_ns);
+        EXPECT_LT(std::abs(differenceMs(moment_ns, telegram.moment_ns)), 0.3)
+            << number;
+        EXPECT_GT(moment_ns, last_ns) << number;
+        last_ns = moment_ns;
     }
 }
 
-/* As the README says: 7.7 to 14.2 ms, with 5.4 of it the offset. */
-TEST(ImuTiming, SamplesArriveAfterTheirStamp)
+TEST(ImuTiming, FollowsAStepOfTheClock)
+{
+    for (const int64_t step_ns : {2'000'000'000LL, -2'000'000'000LL})
+    {
+        ImuTiming timing;
+        for (int number = 0; number < 200; number++)
+        {
+            Telegram telegram = makeTelegram(number);
+            if (number >= 100)
+            {
+                telegram.receive_time_ns += step_ns;
+                telegram.moment_ns += step_ns;
+            }
+            const double error_ms = differenceMs(
+                timing.momentNs(telegram.time_us, telegram.receive_time_ns),
+                telegram.moment_ns);
+            if (number < 100 || number >= 100 + 19)
+            {
+                EXPECT_LT(std::abs(error_ms), 0.2) << number;
+            }
+        }
+    }
+}
+
+TEST(ImuTiming, ResetForgetsTheOldClock)
+{
+    ImuTiming timing;
+    for (int number = 0; number < 100; number++)
+    {
+        const Telegram telegram = makeTelegram(number);
+        timing.momentNs(telegram.time_us, telegram.receive_time_ns);
+    }
+    timing.reset();
+    // the sensor was switched off and on: its clock starts at 0 again
+    const Telegram telegram = makeTelegram(5000);
+    EXPECT_NEAR(
+        differenceMs(
+            timing.momentNs(40'000, telegram.receive_time_ns),
+            telegram.moment_ns),
+        0.,
+        1e-3);
+}
+
+/* The real sensor's telegrams, with the kernel's receive times. */
+TEST(ImuTiming, CapturedSamplesComeAtAnEvenPace)
 {
     for (const char* capture :
          {"live_1echo.mscap.gz",
           "all_layers_3echo.mscap.gz",
           "interlaced.mscap.gz"})
     {
-        const auto samples = stampSamples(capture, -5400);
-        ASSERT_FALSE(samples.empty()) << capture;
-        for (const StampedSample& sample : samples)
+        ImuTiming timing;
+        std::vector<uint64_t> moments_ns;
+        std::vector<double> delays_ms;
+        for (const CapturedDatagram& datagram : readCapture(fixture(capture)))
         {
-            ASSERT_GT(sample.receive_time_ns, sample.stamp_ns) << capture;
-            const double delay_ms =
-                (sample.receive_time_ns - sample.stamp_ns) * 1e-6;
-            EXPECT_GT(delay_ms, 7.) << capture;
-            EXPECT_LT(delay_ms, 15.) << capture;
+            compact::ImuSample sample;
+            if (compact::decodeImu(datagram.data, sample) !=
+                compact::Error::None)
+            {
+                continue;
+            }
+            moments_ns.push_back(
+                timing.momentNs(sample.time_us, datagram.receive_time_ns));
+            delays_ms.push_back(
+                differenceMs(datagram.receive_time_ns, moments_ns.back()));
         }
+        ASSERT_GT(moments_ns.size(), 15u) << capture;
+        // the first ones are less even, while few are known
+        for (size_t i = 1; i < moments_ns.size(); i++)
+        {
+            EXPECT_NEAR(
+                differenceMs(moments_ns[i], moments_ns[i - 1]),
+                PERIOD_MS,
+                0.5)
+                << capture << " " << i;
+        }
+        std::sort(delays_ms.begin(), delays_ms.end());
+        // the usual telegram comes a little after the lower quartile
+        const double usual_delay_ms = delays_ms[delays_ms.size() / 2];
+        EXPECT_GE(usual_delay_ms, multiscan::IMU_ARRIVAL_DELAY_MS) << capture;
+        EXPECT_LT(usual_delay_ms, multiscan::IMU_ARRIVAL_DELAY_MS + 0.5)
+            << capture;
     }
-}
-
-TEST(ImuTiming, TimeStaysAboveZero)
-{
-    compact::ImuSample sample;
-    sample.time_us = 3000;  // the sensor was just switched on
-    multiscan::shiftTime(sample, -5400);
-    EXPECT_EQ(sample.time_us, 0u);
-    multiscan::shiftTime(sample, 2500);
-    EXPECT_EQ(sample.time_us, 2500u);
 }

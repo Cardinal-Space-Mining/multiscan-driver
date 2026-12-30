@@ -37,41 +37,69 @@
 *                                                                              *
 *******************************************************************************/
 
-/*  When the parts of an IMU sample happened.
+/*  When an IMU sample was measured.
  *
- *  The multiScan136 (firmware 2.3) stamps a sample late. Measured against the
- *  times of the laser's points, on one sensor and four power-ups (csm-dev,
- *  notebook/2026-12-lidar-imu), the time in the telegram is
- *  - 5.4 ms after the moment the orientation belongs to;
- *  - 10.3 ms after the middle of the turn rate, which is the mean over the
+ *  A telegram carries the sample's time, but the multiScan136 (firmware 2.3)
+ *  stamps badly: it samples on an even beat, and the times it writes down
+ *  stray from that beat by 1 to 3 ms over tens of seconds. The telegrams
+ *  themselves arrive evenly, to about 0.1 ms, and always equally long after
+ *  the movement. So a sample is timed by its arrival.
+ *
+ *  Measured against the times of the laser's points, on one sensor and three
+ *  power-ups (csm-dev, notebook/2026-12-lidar-imu), a telegram arrives
+ *  - 10.5 ms after the moment the orientation belongs to;
+ *  - 15.7 ms after the middle of the turn rate, which is the mean over the
  *    9.9 ms since the sample before and so ends at the orientation's moment;
- *  - about 7 ms, give or take 4, after the moment of the acceleration.
- *
- *  All of them wander together by 1.7 ms (one standard deviation) over tens
- *  of seconds, because the sensor's stamps stray from its even sampling.
+ *  - about 12 ms, give or take 4, after the moment of the acceleration.
  *
  *  A message has only one stamp. It goes to the orientation, which is what the
  *  perception takes the robot's turning from.
+ *
+ *  Scans are timed by the arrival of their telegrams too (time_sync.hpp).
+ *  What the network and the host add to both cancels out.
  */
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-
-#include "compact/decoder.hpp"
+#include <deque>
 
 
 namespace multiscan
 {
 
-/* From the time in the telegram to the moment of the orientation. */
-constexpr double IMU_TIME_OFFSET_MS = -5.4;
+/* From the moment of the orientation to the arrival of its telegram. */
+constexpr double IMU_ARRIVAL_DELAY_MS = 10.5;
 
-/* Moves a sample's time (sensor clock) by offset_us. The clock starts at 0
- * when the sensor is switched on, so the time never goes below that. */
-inline void shiftTime(compact::ImuSample& sample, int64_t offset_us)
+class ImuTiming
 {
-    const int64_t shifted_us = static_cast<int64_t>(sample.time_us) + offset_us;
-    sample.time_us = shifted_us > 0 ? static_cast<uint64_t>(shifted_us) : 0;
-}
+public:
+    explicit ImuTiming(double arrival_delay_ms = IMU_ARRIVAL_DELAY_MS);
+
+public:
+    /* Host time (ns) of the moment a sample's orientation belongs to. To be
+     * called for every sample, in the order they arrive.
+     *
+     * Single telegrams come up to 8 ms late, never early. So the arrival is
+     * smoothed: the time in the telegram plus how much later the last ones
+     * came, of which the lower quartile counts. Even with two thirds of them
+     * late it holds. A step of either clock is followed within 0.2 s. */
+    uint64_t momentNs(uint64_t telegram_time_us, uint64_t receive_time_ns);
+
+    /* Forgets the last telegrams, for when the stream starts again. */
+    void reset() { this->differences_ns.clear(); }
+
+protected:
+    /* A quarter of a second. Longer lags behind the straying stamps, shorter
+     * lets late telegrams through. */
+    static constexpr size_t WINDOW_SAMPLES = 25;
+
+protected:
+    int64_t usualDifferenceNs() const;
+
+protected:
+    int64_t arrival_delay_ns;
+    std::deque<int64_t> differences_ns;  // arrival - time in the telegram
+};
 
 }  // namespace multiscan

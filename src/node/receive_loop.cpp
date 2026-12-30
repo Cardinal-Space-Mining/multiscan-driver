@@ -38,7 +38,6 @@
 *******************************************************************************/
 
 #include <bit>
-#include <cmath>
 #include <ctime>
 
 #include <csm_metrics/profiling.hpp>
@@ -196,6 +195,7 @@ void MultiscanNode::streamUntilError()
     Clock::time_point last_status_poll = last_data_time - std::chrono::hours(1);
 
     this->assembler->reset();
+    this->imu_timing.reset();
     if (this->ghost_filter)
     {
         this->ghost_filter->reset();
@@ -335,7 +335,6 @@ void MultiscanNode::handleImu(
         return;
     }
     this->correctAccelerometer(sample);
-    shiftTime(sample, std::llround(this->config.imu.time_offset_ms * 1000.));
     this->publishImu(sample, receive_time_ns);
 }
 
