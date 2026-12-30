@@ -113,7 +113,9 @@ struct ImuSample
     std::array<float, 3> acceleration{};      // m/s^2, gravity included
     std::array<float, 3> angular_velocity{};  // rad/s
     std::array<float, 4> orientation{};       // quaternion w, x, y, z
-    uint64_t time_us{0};                      // sensor clock
+    /* Sensor clock, as in the telegram: later than any of the above happened
+     * (imu/imu_timing.hpp). */
+    uint64_t time_us{0};
 };
 
 struct DecodeOptions

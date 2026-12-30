@@ -376,6 +376,12 @@ StatusMsg DiagnosticsReporter::timeStatus(const Period& period) const
         status,
         "Delay above estimate, max [us]",
         formatNumber("%.0f", state.clock.block_max_delay_ns * 1e-3));
+    addValue(
+        status,
+        "IMU time offset [ms]",
+        this->config.time_source == TimeSource::Receive
+            ? "none, stamped on arrival"
+            : formatNumber("%.1f", this->config.imu.time_offset_ms));
     addValue(status, "Clock restarts", std::to_string(state.clock.restarts));
     addValue(status, "Clock steps", std::to_string(state.clock.steps));
     return status;

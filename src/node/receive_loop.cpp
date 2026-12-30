@@ -38,6 +38,7 @@
 *******************************************************************************/
 
 #include <bit>
+#include <cmath>
 #include <ctime>
 
 #include <csm_metrics/profiling.hpp>
@@ -334,6 +335,7 @@ void MultiscanNode::handleImu(
         return;
     }
     this->correctAccelerometer(sample);
+    shiftTime(sample, std::llround(this->config.imu.time_offset_ms * 1000.));
     this->publishImu(sample, receive_time_ns);
 }
 

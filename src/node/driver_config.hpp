@@ -51,6 +51,7 @@
 
 #include "ghost/ghost_filter.hpp"
 #include "imu/accelerometer_correction.hpp"
+#include "imu/imu_timing.hpp"
 #include "sopas/sensor_settings.hpp"
 
 
@@ -100,6 +101,8 @@ public:
     {
         std::string frame_id;  // "": the lidar frame
         bool publish_tf{true};
+        /* Added to the time in the telegram (imu_timing.hpp). */
+        double time_offset_ms{IMU_TIME_OFFSET_MS};
         std::array<double, 3> orientation_covariance{};
         std::array<double, 3> angular_velocity_covariance{};
         std::array<double, 3> linear_acceleration_covariance{};

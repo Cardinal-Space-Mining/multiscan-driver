@@ -40,6 +40,7 @@
 #include "node/driver_config.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include <csm_utils/ros_utils.hpp>
@@ -52,6 +53,8 @@ namespace
 {
 
 constexpr const char* LOG_PREFIX = "[MULTISCAN DRIVER]: ";
+/* A larger one is a mistake in the unit. */
+constexpr double MAX_IMU_TIME_OFFSET_MS = 100.;
 
 /* Declares and reads parameters, collecting what is wrong with them. */
 class ParameterReader
@@ -232,6 +235,12 @@ void readImu(ParameterReader& reader, DriverConfig::Imu& out)
 {
     out.frame_id = reader.text("imu.frame_id", "");
     out.publish_tf = reader.flag("imu.publish_tf", true);
+    out.time_offset_ms = reader.real("imu.time_offset_ms", IMU_TIME_OFFSET_MS);
+    if (!(std::abs(out.time_offset_ms) <= MAX_IMU_TIME_OFFSET_MS))
+    {
+        reader.report("imu.time_offset_ms must be within -100 to 100");
+        out.time_offset_ms = IMU_TIME_OFFSET_MS;
+    }
     const auto covariance =
         [&reader](const std::string& name, std::array<double, 3>& variances)
     { readVector(reader, name, {}, variances); };

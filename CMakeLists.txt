@@ -96,6 +96,9 @@ if(BUILD_TESTING)
         "test/test_accelerometer_correction.cpp")
     target_link_libraries(test_accelerometer_correction multiscan_test_support)
 
+    ament_add_gtest(test_imu_timing "test/test_imu_timing.cpp")
+    target_link_libraries(test_imu_timing multiscan_test_support)
+
     # not a test: what the accelerometer correction makes of IMU recordings
     # (replay_accelerometer RECORDING.csv.gz [...])
     add_executable(replay_accelerometer "test/replay_accelerometer.cpp")
