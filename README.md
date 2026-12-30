@@ -192,7 +192,7 @@ than a constant to subtract:
 `imu.accelerometer.correct: true` takes the offset out of `lidar_imu` by the
 sensor's temperature, and watches for the self-correction
 (`src/imu/accelerometer_correction.hpp` says how). On the bench it noticed all
-six recorded ones within 1 to 4 s. If one happened while the robot moves, it
+seven recorded ones within 4 s of lying still. If one happened while the robot moves, it
 is noticed when the robot next stands still. If the driver starts later than
 the sensor, it takes about 2 s at rest to tell. If the sensor stands so that
 both states read nearly the same length, it stays "assumed" in `/diagnostics`
@@ -211,8 +211,9 @@ driver already running,** or start the driver within a minute.
   out. The correction only judges the state at rest.
 
 The calibration and its data are in csm-dev,
-`notebook/2026-12-lidar-imu`. What it says about 23 to 51 °C was measured;
-beyond that it is carried on.
+`notebook/2026-12-lidar-imu`. It was measured from 23 to 51 °C; beyond that
+the curve is carried on. A second measurement of all six sides at 25 °C differs
+from it by 0.07 m/s² in x, 0.35° of tilt on LANCE-2.
 
 ## Diagnostics
 

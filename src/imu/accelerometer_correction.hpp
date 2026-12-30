@@ -96,7 +96,8 @@ public:
 
 /* Measured on the team's multiScan136 on 2026-12-29: offset and scale from its
  * six sides at 46.7 C, the change from warming to 51 C and cooling again
- * (23 to 51 C). Tilt is then right within 0.15 deg. */
+ * (23 to 51 C). The six sides at 25 C agree with it in y and z; x was
+ * 0.07 m/s^2 higher, 0.35 deg of tilt on LANCE-2. */
 inline constexpr const char* TEAM_SENSOR_SERIAL = "23170008";
 inline constexpr AccelerometerCalibration TEAM_SENSOR_CALIBRATION{
     .scale = {    0.998,    1.0079,    1.0025},
