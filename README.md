@@ -182,7 +182,7 @@ other two are left to whoever needs them more exactly:
 
 The ± 1.7 ms (one standard deviation, at most 4 seen) can't be taken out by a
 fixed offset: the sensor samples evenly, but the time it writes down strays
-from that over some ten seconds. At 60°/s it is 0.1°.
+from that over tens of seconds. At 60°/s it is 0.1°.
 
 The offset was measured on one sensor (firmware 2.3) by turning it on a chair,
 in four runs with a power cycle before each: 5.5, 3.7, 5.8 and 6.4 ms

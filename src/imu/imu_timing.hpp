@@ -47,8 +47,8 @@
  *    9.9 ms since the sample before and so ends at the orientation's moment;
  *  - about 7 ms, give or take 4, after the moment of the acceleration.
  *
- *  All of them wander together by 1.7 ms (one standard deviation) over some
- *  ten seconds, because the sensor's stamps stray from its even sampling.
+ *  All of them wander together by 1.7 ms (one standard deviation) over tens
+ *  of seconds, because the sensor's stamps stray from its even sampling.
  *
  *  A message has only one stamp. It goes to the orientation, which is what the
  *  perception takes the robot's turning from.
