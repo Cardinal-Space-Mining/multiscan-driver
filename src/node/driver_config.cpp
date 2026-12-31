@@ -221,9 +221,7 @@ void readGhostFilter(
         [](const std::string& value) -> std::optional<GhostFilter::Mode>
         {
             for (const GhostFilter::Mode mode :
-                 {GhostFilter::Mode::Mark,
-                  GhostFilter::Mode::Annotate,
-                  GhostFilter::Mode::Drop})
+                 {GhostFilter::Mode::Mark, GhostFilter::Mode::Drop})
             {
                 if (value == ghostFilterModeName(mode))
                 {
@@ -232,7 +230,7 @@ void readGhostFilter(
             }
             return std::nullopt;
         },
-        "mark, annotate or drop");
+        "mark or drop");
     out.threshold = reader.real("ghost_filter.threshold", -1.);
     out.early_exit = reader.flag("ghost_filter.early_exit", true);
 }
@@ -384,23 +382,6 @@ void readSensorSettings(rclcpp::Node& node, DriverConfig& config)
     }
 }
 
-/* Makes sure that the clouds have the fields the ghost filter writes. */
-void addGhostFilterFields(DriverConfig& config)
-{
-    const GhostFilter::Mode mode = config.ghost_filter.mode;
-    if (!config.ghost_filter.enabled || mode == GhostFilter::Mode::Drop)
-    {
-        return;
-    }
-    // naming a field twice does no harm
-    std::vector<std::string>& fields = config.output.point_fields;
-    fields.push_back("ghost");
-    if (mode == GhostFilter::Mode::Annotate)
-    {
-        fields.push_back("artifact");
-    }
-}
-
 }  // namespace
 
 
@@ -425,8 +406,6 @@ const char* ghostFilterModeName(GhostFilter::Mode mode)
     {
         case GhostFilter::Mode::Mark:
             return "mark";
-        case GhostFilter::Mode::Annotate:
-            return "annotate";
         case GhostFilter::Mode::Drop:
             return "drop";
     }
@@ -454,7 +433,12 @@ DriverConfig loadDriverConfig(rclcpp::Node& node)
 
     readSensorSettings(node, config);
 
-    addGhostFilterFields(config);
+    // marking needs somewhere to put the marks; naming a field twice does no harm
+    if (config.ghost_filter.enabled &&
+        config.ghost_filter.mode == GhostFilter::Mode::Mark)
+    {
+        config.output.point_fields.push_back("artifact");
+    }
     if (config.time_source == TimeSource::Sensor &&
         config.sensor.time_sync.mode == sopas::TimeSyncMode::Off)
     {

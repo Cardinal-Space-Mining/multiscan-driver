@@ -121,7 +121,17 @@ bool isMarked(
 {
     return loadField<float>(
                pointAt(frame, point, layout),
-               layout.offset(Field::Ghost)) > 0.f;
+               layout.offset(Field::Artifact)) < 0.f;
+}
+
+/* What Mode::Mark writes for a probability, -1 = not classified. */
+float markOf(float probability, double threshold)
+{
+    if (probability < 0.f)
+    {
+        return 0.f;
+    }
+    return probability >= threshold ? -probability : probability;
 }
 
 bool isHighResolutionLayer(uint32_t layer) { return layer == 5 || layer == 13; }
@@ -255,7 +265,7 @@ std::vector<std::vector<float>> wholeFrameProbabilities(
     return probabilities;
 }
 
-void expectAnnotatedLikeWholeFrame(
+void expectMarkedLikeWholeFrame(
     const std::string& capture,
     const std::string& model,
     uint32_t echo_selection = 1)
@@ -263,8 +273,7 @@ void expectAnnotatedLikeWholeFrame(
     const PointLayout layout = layoutWithArtifact();
     GhostFilter filter(
         artifact_filter::Model::load(model),
-        {.mode = GhostFilter::Mode::Annotate,
-         .echo_selection = echo_selection});
+        {.mode = GhostFilter::Mode::Mark, .echo_selection = echo_selection});
     const CaptureRun run = runCapture(capture, layout, filter, echo_selection);
     ASSERT_GT(run.raw.size(), 2u);
     const std::vector<std::vector<float>> expected =
@@ -283,10 +292,9 @@ void expectAnnotatedLikeWholeFrame(
         size_t classified = 0;
         for (uint32_t point = 0; point < frame.num_points; point++)
         {
-            const float probability = artifactOf(frame, point, layout);
-            differing +=
-                std::memcmp(&probability, &expected[k][point], sizeof(float)) !=
-                0;
+            const float probability = expected[k][point];
+            differing += artifactOf(frame, point, layout) !=
+                         markOf(probability, filter.threshold());
             classified += probability >= 0.f;
         }
         EXPECT_EQ(differing, 0u) << capture << " frame " << k;
@@ -375,18 +383,18 @@ WorkerRun runWorker(
 
 TEST(GhostFilter, StreamedEqualsWholeFrameFullModel)
 {
-    expectAnnotatedLikeWholeFrame(LIVE_CAPTURE, FULL_MODEL);
+    expectMarkedLikeWholeFrame(LIVE_CAPTURE, FULL_MODEL);
 }
 
 TEST(GhostFilter, StreamedEqualsWholeFrameXyzModel)
 {
-    expectAnnotatedLikeWholeFrame(LIVE_CAPTURE, XYZ_MODEL);
+    expectMarkedLikeWholeFrame(LIVE_CAPTURE, XYZ_MODEL);
 }
 
 TEST(GhostFilter, HighResolutionLayersAreLeftOut)
 {
-    // all 16 layers, 3 echoes; the high-resolution layers' points stay -1
-    expectAnnotatedLikeWholeFrame(
+    // all 16 layers, 3 echoes; the high-resolution layers' points stay 0
+    expectMarkedLikeWholeFrame(
         fixture("all_layers_3echo.mscap.gz"),
         FULL_MODEL,
         2);
@@ -397,7 +405,7 @@ TEST(GhostFilter, PartialFramesFromNarrowedOutputRange)
     // 6 of 12 segments: frames end when the next one starts until the
     // assembler learns the mask, which exercises finishing a frame before
     // the assembler emits it
-    expectAnnotatedLikeWholeFrame(fixture("range_pm10.mscap.gz"), FULL_MODEL);
+    expectMarkedLikeWholeFrame(fixture("range_pm10.mscap.gz"), FULL_MODEL);
 }
 
 
@@ -405,15 +413,16 @@ TEST(GhostFilter, PartialFramesFromNarrowedOutputRange)
 // --- Modes -------------------------------------------------------------------
 
 /* A threshold that flags a good share of points with this small model. */
-double flaggingThreshold(const CaptureRun& annotated, const PointLayout& layout)
+double flaggingThreshold(const CaptureRun& scored, const PointLayout& layout)
 {
     std::vector<float> probabilities;
-    for (const FrameAssembler::Frame& frame : annotated.filtered)
+    for (const FrameAssembler::Frame& frame : scored.filtered)
     {
         for (uint32_t point = 0; point < frame.num_points; point++)
         {
-            const float probability = artifactOf(frame, point, layout);
-            if (probability >= 0.f)
+            const float probability =
+                std::abs(artifactOf(frame, point, layout));
+            if (probability > 0.f)
             {
                 probabilities.push_back(probability);
             }
@@ -427,29 +436,29 @@ TEST(GhostFilter, DropRemovesExactlyTheFlaggedPoints)
 {
     const PointLayout layout = layoutWithArtifact();
     const uint32_t point_step = layout.pointStep();
-    GhostFilter annotating(
+    GhostFilter scoring(
         artifact_filter::Model::load(FULL_MODEL),
-        {.mode = GhostFilter::Mode::Annotate});
-    const CaptureRun annotated = runCapture(LIVE_CAPTURE, layout, annotating);
-    const double threshold = flaggingThreshold(annotated, layout);
+        {.mode = GhostFilter::Mode::Mark});
+    const CaptureRun scored = runCapture(LIVE_CAPTURE, layout, scoring);
+    const double threshold = flaggingThreshold(scored, layout);
 
     GhostFilter dropping(
         artifact_filter::Model::load(FULL_MODEL),
         {.mode = GhostFilter::Mode::Drop, .threshold = threshold});
     const CaptureRun run = runCapture(LIVE_CAPTURE, layout, dropping);
-    ASSERT_EQ(run.filtered.size(), annotated.filtered.size());
+    ASSERT_EQ(run.filtered.size(), scored.filtered.size());
     size_t total_dropped = 0;
     for (size_t k = 0; k < run.filtered.size(); k++)
     {
-        // expected: the raw frame's points the annotated run put under the
+        // expected: the raw frame's points the marked run put under the
         // threshold
-        const FrameAssembler::Frame& annotated_frame = annotated.filtered[k];
+        const FrameAssembler::Frame& scored_frame = scored.filtered[k];
         const FrameAssembler::Frame& raw = run.raw[k];
         std::vector<uint8_t> expected;
         uint32_t flagged = 0;
-        for (uint32_t point = 0; point < annotated_frame.num_points; point++)
+        for (uint32_t point = 0; point < scored_frame.num_points; point++)
         {
-            if (artifactOf(annotated_frame, point, layout) >= threshold)
+            if (std::abs(artifactOf(scored_frame, point, layout)) >= threshold)
             {
                 flagged++;
                 continue;
@@ -470,18 +479,14 @@ TEST(GhostFilter, DropRemovesExactlyTheFlaggedPoints)
 
 TEST(GhostFilter, MarkedPointsAreTheDroppedOnes)
 {
-    std::string error;
-    const PointLayout annotated_layout = layoutWithArtifact();
-    const PointLayout layout = *PointLayout::fromNames(
-        {"x", "y", "z", "intensity", "layer", "index", "ghost"},
-        error);
+    const PointLayout layout = layoutWithArtifact();
     const uint32_t point_step = layout.pointStep();
-    GhostFilter annotating(
+    const int32_t artifact_offset = layout.offset(Field::Artifact);
+    GhostFilter scoring(
         artifact_filter::Model::load(FULL_MODEL),
-        {.mode = GhostFilter::Mode::Annotate});
-    const double threshold = flaggingThreshold(
-        runCapture(LIVE_CAPTURE, annotated_layout, annotating),
-        annotated_layout);
+        {.mode = GhostFilter::Mode::Mark});
+    const double threshold =
+        flaggingThreshold(runCapture(LIVE_CAPTURE, layout, scoring), layout);
 
     GhostFilter marking(
         artifact_filter::Model::load(FULL_MODEL),
@@ -497,6 +502,7 @@ TEST(GhostFilter, MarkedPointsAreTheDroppedOnes)
     {
         const FrameAssembler::Frame& frame = marked.filtered[k];
         ASSERT_EQ(frame.num_points, marked.raw[k].num_points);
+        // the marks themselves aside, which `drop` doesn't write
         std::vector<uint8_t> unmarked;
         uint32_t flagged = 0;
         for (uint32_t point = 0; point < frame.num_points; point++)
@@ -511,6 +517,11 @@ TEST(GhostFilter, MarkedPointsAreTheDroppedOnes)
                 unmarked.end(),
                 first_byte,
                 first_byte + point_step);
+            std::memset(
+                unmarked.data() + unmarked.size() - point_step +
+                    artifact_offset,
+                0,
+                sizeof(float));
         }
         EXPECT_EQ(marked.results[k].points_flagged, flagged);
         EXPECT_EQ(unmarked, dropped.filtered[k].data) << "frame " << k;
@@ -528,13 +539,13 @@ TEST(GhostFilter, WorkerPublishesWhatTheFilterGives)
     const PointLayout layout = layoutWithArtifact();
     GhostFilter synchronous(
         artifact_filter::Model::load(FULL_MODEL),
-        {.mode = GhostFilter::Mode::Annotate});
+        {.mode = GhostFilter::Mode::Mark});
     const CaptureRun expected = runCapture(LIVE_CAPTURE, layout, synchronous);
 
     const WorkerRun run = runWorker(
         LIVE_CAPTURE,
         layout,
-        {.mode = GhostFilter::Mode::Annotate},
+        {.mode = GhostFilter::Mode::Mark},
         1000);  // never overloaded here
     EXPECT_EQ(run.stats.frames_filtered, expected.filtered.size());
     EXPECT_EQ(run.stats.frames_unfiltered, 0u);
@@ -588,7 +599,7 @@ TEST(GhostFilter, ResetForgetsTheFrameInProgress)
     const PointLayout layout = layoutWithArtifact();
     GhostFilter filter(
         artifact_filter::Model::load(FULL_MODEL),
-        {.mode = GhostFilter::Mode::Annotate});
+        {.mode = GhostFilter::Mode::Mark});
     compact::ScanDecoder decoder(layout);
     FrameAssembler assembler(decoder, {}, noClockOffset());
     bool reset_done = false;

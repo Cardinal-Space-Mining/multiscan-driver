@@ -66,8 +66,7 @@ always packed in this order:
 | `index` | uint32 | beam index within the layer over the whole revolution |
 | `tl` `th` | uint32 | low and high halves of the point's time: µs, host clock |
 | `reflective` | float32 | 1 if the sensor flagged a reflector |
-| `artifact` | float32 | ghost filter probability, -1 = not classified; only with `ghost_filter.mode: annotate` (or listed in `output.point_fields`) |
-| `ghost` | float32 | 1 if the ghost filter flagged the point, else 0; only with `ghost_filter.mode: mark` or `annotate` (or listed in `output.point_fields`) |
+| `artifact` | float32 | ghost filter: the probability that the point is a ghost, **negative if it is taken for one**, 0 = not classified; only with `ghost_filter.mode: mark` (or listed in `output.point_fields`) |
 
 Clouds are dense, `height` 1. Beams without a return have range 0, and so do
 beams outside a narrowed output range when the sensor zero-fills them. The
@@ -108,16 +107,17 @@ a separate project (not part of the LANCE workspace) for labelling recorded
 bags and training on them. Using the filter doesn't need it. `ghost_filter.mode` says
 what happens to the points it flags:
 
-| Mode | Points | Fields added |
+| Mode | Points | |
 |---|---|---|
-| `mark` (default) | all kept | `ghost`: 1 for flagged points, else 0 |
-| `annotate` | all kept | `ghost`, and `artifact` with each point's probability |
-| `drop` | flagged ones removed, so clouds get smaller | |
+| `mark` (default) | all kept | adds the field `artifact` |
+| `drop` | flagged ones removed | clouds get smaller |
 
-With `mark`, bags keep everything the sensor saw, and whoever reads the cloud
-has to skip the points with `ghost` over 0. cardinal-perception and
-net-adapter do. They need no threshold of their own: it is applied here.
-`annotate` is for choosing one.
+With `mark`, bags keep everything the sensor saw. The field `artifact` holds
+both the filter's score and its verdict: its size is the probability that the
+point is a ghost, and it is negative if that reaches the threshold. So whoever
+reads the cloud has to skip the points with `artifact` below 0, and needs no
+threshold: it is applied here. cardinal-perception and net-adapter do. To try
+another threshold on a recording, compare it with the absolute value.
 
 Turning it on needs no other settings: the driver ships two models in
 `models/` and installs them. `model_file` and `fallback_model_file` take

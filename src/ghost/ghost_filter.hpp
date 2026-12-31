@@ -75,9 +75,8 @@ class GhostFilter
 public:
     enum class Mode
     {
-        Mark,      // keep every point, and set the ghost field of flagged ones
-        Annotate,  // Mark, and every point's probability in the artifact field
-        Drop,      // remove flagged points from the frame
+        Mark,  // keep every point, and fill in the artifact field
+        Drop,  // remove flagged points from the frame
     };
 
     struct Config
@@ -116,8 +115,7 @@ public:
         bool skip = false);
 
     /* Applies the result to a frame the assembler emitted. `layout` is the
-     * frame's; Mode::Mark needs its ghost field, Mode::Annotate its artifact
-     * field too. */
+     * frame's; Mode::Mark needs its artifact field. */
     Result finishFrame(FrameAssembler::Frame& frame, const PointLayout& layout);
 
     /* Forget the earlier scans; the frame in progress is left unfiltered. */

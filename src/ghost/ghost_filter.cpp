@@ -39,8 +39,10 @@
 
 #include "ghost/ghost_filter.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -367,8 +369,8 @@ bool GhostFilter::runsFitFrame(
     return true;
 }
 
-/* Writes the verdict on every point to the ghost field and its probability to
- * the artifact field, each if the layout has it. */
+/* Writes to the artifact field: every point's probability, negative for the
+ * flagged ones, and 0 for those that weren't classified. */
 void GhostFilter::mark(
     const FrameState& state,
     FrameAssembler::Frame& frame,
@@ -377,7 +379,6 @@ void GhostFilter::mark(
 {
     const uint32_t frame_step = layout.pointStep();
     const int32_t artifact_offset = layout.offset(Field::Artifact);
-    const int32_t ghost_offset = layout.offset(Field::Ghost);
     size_t probability_index = 0;
     for (const PointRun& run : state.runs)
     {
@@ -387,18 +388,22 @@ void GhostFilter::mark(
             const bool is_ghost = probability >= this->flag_threshold;
             result.points_classified += (probability >= 0.f);
             result.points_flagged += is_ghost;
+            if (artifact_offset < 0)
+            {
+                continue;
+            }
 
-            uint8_t* point =
+            // zero has no sign that anybody would see
+            const float value =
+                is_ghost
+                    ? -std::max(probability, std::numeric_limits<float>::min())
+                    : std::max(probability, 0.f);
+            storeFloat(
                 frame.data.data() +
-                static_cast<size_t>(run.first_frame_point + i) * frame_step;
-            if (artifact_offset >= 0)
-            {
-                storeFloat(point + artifact_offset, probability);
-            }
-            if (ghost_offset >= 0)
-            {
-                storeFloat(point + ghost_offset, is_ghost ? 1.f : 0.f);
-            }
+                    static_cast<size_t>(run.first_frame_point + i) *
+                        frame_step +
+                    artifact_offset,
+                value);
         }
     }
 }

@@ -204,7 +204,6 @@ protected:
         int32_t time;
         int32_t reflective;
         int32_t artifact;
-        int32_t ghost;
     };
 
 protected:
