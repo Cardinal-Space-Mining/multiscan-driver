@@ -339,6 +339,7 @@ src/compact/        Compact format decoder and the published point layout
 src/frame_assembler segments -> frames by frame number; time offset applied here
 src/ghost/          ghost point filter: per-segment filtering, its worker thread
 src/imu/            the accelerometer's offset: calibration, noticing self-corrections;
+                    levelling the orientation (orientation_correction);
                     when IMU samples were measured (imu_timing)
 src/net/            batched UDP receive (recvmmsg on Linux, a recvmsg loop on macOS;
                     kernel receive timestamps)
@@ -373,6 +374,8 @@ sensor. CI runs the same on Jazzy and Lyrical (`.github/`).
   the default models in `models/` load and fit the sensor.
 - `test_accelerometer_correction` runs the correction on recordings of the
   IMU (`test/data/imu_*`) and on a made-up one that warms up.
+- `test_orientation_correction` checks the levelled orientation on recordings
+  from the bench and the robot, and on made-up samples whose true one is known.
 - `test_imu_timing` checks the IMU's stamps on made-up telegrams, whose own
   stamps stray and which come late, and on the captures.
 - `replay_accelerometer RECORDING.csv.gz` (not a test) prints when the
