@@ -274,21 +274,18 @@ void MultiscanNode::startGhostFilter()
     }
 
     const artifact_filter::Model& model = filter->model();
-    const bool dropping = settings.mode == GhostFilter::Mode::Drop;
     RCLCPP_INFO(
         this->get_logger(),
-        "%sGhost filter: %s model (%s, %zu trees, trained %s) from %s; %s "
-        "points from probability %.2f%s.",
+        "%sGhost filter: %s model (%s, %zu trees, trained %s) from %s; mode "
+        "'%s', points are ghosts from probability %.2f.",
         LOG_PREFIX,
         model.variant.c_str(),
         model.use_intensity ? "range and intensity" : "range only",
         model.tree_roots.size(),
         model.trained.c_str(),
         model_path.c_str(),
-        dropping ? "dropping" : "annotating",
-        filter->threshold(),
-        dropping ? ""
-                 : " (field 'artifact': probability, -1 = not classified)");
+        ghostFilterModeName(settings.mode),
+        filter->threshold());
     if (!filter->earlyExitActive())
     {
         RCLCPP_WARN(

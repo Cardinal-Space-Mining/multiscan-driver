@@ -623,10 +623,7 @@ void ScanDecoder::writeModulePoints(
                 has_properties
                     ? static_cast<float>(beam_values[properties_offset] & 0x01)
                     : 0.f);
-            store<float>(
-                point,
-                field.artifact,
-                -1.f);  // set by the ghost filter
+            store<float>(point, field.artifact, 0.f);  // for the ghost filter
         }
     }
 }

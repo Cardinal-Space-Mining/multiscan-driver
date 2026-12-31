@@ -67,6 +67,8 @@ enum class TimeSource
 };
 
 const char* timeSourceName(TimeSource source);
+/* As in the parameter ghost_filter.mode. */
+const char* ghostFilterModeName(GhostFilter::Mode mode);
 
 /* What the stamps of the IMU samples go by, unless TimeSource is Receive. */
 enum class ImuStampSource
@@ -134,7 +136,7 @@ public:
         /* A path, or the name of a model the driver installs (models/). */
         std::string model_file;
         std::string fallback_model_file;  // used if model_file fails
-        GhostFilter::Mode mode{GhostFilter::Mode::Drop};
+        GhostFilter::Mode mode{GhostFilter::Mode::Mark};
         double threshold{-1.};  // < 0: the model's
         bool early_exit{true};
     };

@@ -298,20 +298,20 @@ void readGhostFilter(
         reader.text("ghost_filter.fallback_model_file", "artifact_xyz");
     out.mode = reader.choice<GhostFilter::Mode>(
         "ghost_filter.mode",
-        "drop",
+        "mark",
         [](const std::string& value) -> std::optional<GhostFilter::Mode>
         {
-            if (value == "drop")
+            for (const GhostFilter::Mode mode :
+                 {GhostFilter::Mode::Mark, GhostFilter::Mode::Drop})
             {
-                return GhostFilter::Mode::Drop;
-            }
-            if (value == "annotate")
-            {
-                return GhostFilter::Mode::Annotate;
+                if (value == ghostFilterModeName(mode))
+                {
+                    return mode;
+                }
             }
             return std::nullopt;
         },
-        "drop or annotate");
+        "mark or drop");
     out.threshold = reader.real("ghost_filter.threshold", -1.);
     out.early_exit = reader.flag("ghost_filter.early_exit", true);
 }
@@ -467,6 +467,18 @@ void readSensorSettings(rclcpp::Node& node, DriverConfig& config)
 
 
 
+const char* ghostFilterModeName(GhostFilter::Mode mode)
+{
+    switch (mode)
+    {
+        case GhostFilter::Mode::Mark:
+            return "mark";
+        case GhostFilter::Mode::Drop:
+            return "drop";
+    }
+    return "?";
+}
+
 const char* timeSourceName(TimeSource source)
 {
     switch (source)
@@ -514,13 +526,11 @@ DriverConfig loadDriverConfig(rclcpp::Node& node)
 
     readSensorSettings(node, config);
 
-    // annotating needs somewhere to put the probabilities
-    std::vector<std::string>& fields = config.output.point_fields;
+    // marking needs somewhere to put the marks; naming a field twice does no harm
     if (config.ghost_filter.enabled &&
-        config.ghost_filter.mode == GhostFilter::Mode::Annotate &&
-        std::find(fields.begin(), fields.end(), "artifact") == fields.end())
+        config.ghost_filter.mode == GhostFilter::Mode::Mark)
     {
-        fields.push_back("artifact");
+        config.output.point_fields.push_back("artifact");
     }
     if (config.time_source == TimeSource::Sensor &&
         config.sensor.time_sync.mode == sopas::TimeSyncMode::Off)

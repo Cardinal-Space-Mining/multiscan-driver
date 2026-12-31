@@ -39,8 +39,10 @@
 
 #include "ghost/ghost_filter.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -76,6 +78,11 @@ template<typename T> T loadField(const uint8_t* point, int32_t offset)
     T value;
     std::memcpy(&value, point + offset, sizeof(T));
     return value;
+}
+
+void storeFloat(uint8_t* destination, float value)
+{
+    std::memcpy(destination, &value, sizeof(value));
 }
 
 bool isHighResolutionLayer(uint32_t layer)
@@ -341,7 +348,7 @@ GhostFilter::Result GhostFilter::finishFrame(
     }
     else
     {
-        this->annotate(state, frame, layout, result);
+        this->mark(state, frame, layout, result);
     }
     result.filtered = true;
     return result;
@@ -362,8 +369,9 @@ bool GhostFilter::runsFitFrame(
     return true;
 }
 
-/* Writes every classified point's probability to the artifact field. */
-void GhostFilter::annotate(
+/* Writes to the artifact field: every point's probability, negative for the
+ * flagged ones, and 0 for those that weren't classified. */
+void GhostFilter::mark(
     const FrameState& state,
     FrameAssembler::Frame& frame,
     const PointLayout& layout,
@@ -377,17 +385,25 @@ void GhostFilter::annotate(
         for (uint32_t i = 0; i < run.num_points; i++, probability_index++)
         {
             const float probability = state.probability[probability_index];
+            const bool is_ghost = probability >= this->flag_threshold;
             result.points_classified += (probability >= 0.f);
-            result.points_flagged += (probability >= this->flag_threshold);
-            if (artifact_offset >= 0)
+            result.points_flagged += is_ghost;
+            if (artifact_offset < 0)
             {
-                const size_t frame_point = run.first_frame_point + i;
-                std::memcpy(
-                    frame.data.data() + frame_point * frame_step +
-                        artifact_offset,
-                    &probability,
-                    sizeof(probability));
+                continue;
             }
+
+            // zero has no sign that anybody would see
+            const float value =
+                is_ghost
+                    ? -std::max(probability, std::numeric_limits<float>::min())
+                    : std::max(probability, 0.f);
+            storeFloat(
+                frame.data.data() +
+                    static_cast<size_t>(run.first_frame_point + i) *
+                        frame_step +
+                    artifact_offset,
+                value);
         }
     }
 }
