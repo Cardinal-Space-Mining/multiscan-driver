@@ -386,6 +386,18 @@ void readSensorSettings(rclcpp::Node& node, DriverConfig& config)
 
 
 
+const char* ghostFilterModeName(GhostFilter::Mode mode)
+{
+    switch (mode)
+    {
+        case GhostFilter::Mode::Mark:
+            return "mark";
+        case GhostFilter::Mode::Drop:
+            return "drop";
+    }
+    return "?";
+}
+
 const char* timeSourceName(TimeSource source)
 {
     switch (source)
@@ -396,18 +408,6 @@ const char* timeSourceName(TimeSource source)
             return "sensor";
         case TimeSource::Receive:
             return "receive";
-    }
-    return "?";
-}
-
-const char* ghostFilterModeName(GhostFilter::Mode mode)
-{
-    switch (mode)
-    {
-        case GhostFilter::Mode::Mark:
-            return "mark";
-        case GhostFilter::Mode::Drop:
-            return "drop";
     }
     return "?";
 }
