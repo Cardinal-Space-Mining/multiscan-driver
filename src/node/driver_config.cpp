@@ -40,6 +40,7 @@
 #include "node/driver_config.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include <csm_utils/ros_utils.hpp>
@@ -53,7 +54,7 @@ namespace
 
 constexpr const char* LOG_PREFIX = "[MULTISCAN DRIVER]: ";
 /* A larger one is a mistake in the unit. */
-constexpr double MAX_IMU_ARRIVAL_DELAY_MS = 100.;
+constexpr double MAX_IMU_STAMP_SHIFT_MS = 100.;
 
 /* Declares and reads parameters, collecting what is wrong with them. */
 class ParameterReader
@@ -192,39 +193,63 @@ void readOutput(ParameterReader& reader, DriverConfig::Output& out)
 void readVector(
     ParameterReader& reader,
     const std::string& name,
-    const std::array<double, 3>& default_value,
-    std::array<double, 3>& out)
+    const Eigen::Vector3d& default_value,
+    Eigen::Vector3d& out)
 {
     const std::vector<double> values =
         reader.list<double>(name, {default_value.begin(), default_value.end()});
     std::copy(values.begin(), values.end(), out.begin());
 }
 
+ImuStampSource readImuStampSource(ParameterReader& reader)
+{
+    return reader.choice<ImuStampSource>(
+        "imu.stamp_source",
+        "arrival",
+        [](const std::string& value) -> std::optional<ImuStampSource>
+        {
+            for (const ImuStampSource source :
+                 {ImuStampSource::Arrival, ImuStampSource::Sensor})
+            {
+                if (value == imuStampSourceName(source))
+                {
+                    return source;
+                }
+            }
+            return std::nullopt;
+        },
+        "arrival or sensor");
+}
+
 void readAccelerometer(ParameterReader& reader, DriverConfig::Imu& out)
 {
     out.correct_accelerometer = reader.flag("imu.accelerometer.correct", false);
     out.calibrated_serial =
-        reader.text("imu.accelerometer.serial", TEAM_SENSOR_SERIAL);
+        reader.text("imu.accelerometer.serial", DEFAULT_CALIBRATED_SERIAL);
     out.calibration.temperature_c = reader.real(
         "imu.accelerometer.temperature_c",
-        TEAM_SENSOR_CALIBRATION.temperature_c);
-#define READ_CALIBRATION(name)        \
-    readVector(                       \
-        reader,                       \
-        "imu.accelerometer." #name,   \
-        TEAM_SENSOR_CALIBRATION.name, \
+        DEFAULT_CALIBRATION.temperature_c);
+
+#define READ_CALIBRATION(name)      \
+    readVector(                     \
+        reader,                     \
+        "imu.accelerometer." #name, \
+        DEFAULT_CALIBRATION.name,   \
         out.calibration.name)
+
     READ_CALIBRATION(offset);
     READ_CALIBRATION(per_degree);
     READ_CALIBRATION(per_degree_squared);
     READ_CALIBRATION(scale);
+
 #undef READ_CALIBRATION
+
     for (double& scale : out.calibration.scale)
     {
         if (!(scale > 0.5 && scale < 2.))
         {
             reader.report("imu.accelerometer.scale must be close to 1");
-            out.calibration.scale = TEAM_SENSOR_CALIBRATION.scale;
+            out.calibration.scale = DEFAULT_CALIBRATION.scale;
             break;
         }
     }
@@ -234,17 +259,25 @@ void readImu(ParameterReader& reader, DriverConfig::Imu& out)
 {
     out.frame_id = reader.text("imu.frame_id", "");
     out.publish_tf = reader.flag("imu.publish_tf", true);
+    out.stamp_source = readImuStampSource(reader);
     out.arrival_delay_ms =
         reader.real("imu.arrival_delay_ms", IMU_ARRIVAL_DELAY_MS);
     if (!(out.arrival_delay_ms >= 0. &&
-          out.arrival_delay_ms <= MAX_IMU_ARRIVAL_DELAY_MS))
+          out.arrival_delay_ms <= MAX_IMU_STAMP_SHIFT_MS))
     {
         reader.report("imu.arrival_delay_ms must be within 0 to 100");
         out.arrival_delay_ms = IMU_ARRIVAL_DELAY_MS;
     }
+    out.sensor_stamp_offset_ms =
+        reader.real("imu.sensor_stamp_offset_ms", IMU_SENSOR_STAMP_OFFSET_MS);
+    if (!(std::abs(out.sensor_stamp_offset_ms) <= MAX_IMU_STAMP_SHIFT_MS))
+    {
+        reader.report("imu.sensor_stamp_offset_ms must be within -100 to 100");
+        out.sensor_stamp_offset_ms = IMU_SENSOR_STAMP_OFFSET_MS;
+    }
     const auto covariance =
-        [&reader](const std::string& name, std::array<double, 3>& variances)
-    { readVector(reader, name, {}, variances); };
+        [&reader](const std::string& name, Eigen::Vector3d& variances)
+    { readVector(reader, name, Eigen::Vector3d::Zero(), variances); };
     covariance("imu.orientation_covariance", out.orientation_covariance);
     covariance(
         "imu.angular_velocity_covariance",
@@ -444,6 +477,18 @@ const char* timeSourceName(TimeSource source)
             return "sensor";
         case TimeSource::Receive:
             return "receive";
+    }
+    return "?";
+}
+
+const char* imuStampSourceName(ImuStampSource source)
+{
+    switch (source)
+    {
+        case ImuStampSource::Arrival:
+            return "arrival";
+        case ImuStampSource::Sensor:
+            return "sensor";
     }
     return "?";
 }

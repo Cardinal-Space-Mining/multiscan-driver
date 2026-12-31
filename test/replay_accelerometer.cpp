@@ -55,7 +55,7 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; i++)
     {
         const auto recording = ms_test::readImuRecording(argv[i]);
-        AccelerometerCorrection correction{multiscan::TEAM_SENSOR_CALIBRATION};
+        AccelerometerCorrection correction{multiscan::DEFAULT_CALIBRATION};
         std::printf("%s: %zu samples\n", argv[i], recording.size());
         auto basis = correction.basis();
         for (const auto& recorded : recording)

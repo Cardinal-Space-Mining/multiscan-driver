@@ -87,7 +87,7 @@ public:
             AccelerometerCorrection::ImuState::Raw};
         AccelerometerCorrection::Basis basis{
             AccelerometerCorrection::Basis::Assumed};
-        std::array<double, 3> offset{};  // being taken out, m/s^2
+        Eigen::Vector3d offset{0., 0., 0.};  // being taken out, m/s^2
     };
 
 public:

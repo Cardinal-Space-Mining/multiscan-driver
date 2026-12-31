@@ -27,17 +27,23 @@
     imu:
       frame_id: ""              # "" = lidar_frame; else a static TF lidar_frame -> frame_id is published
       publish_tf: true          # with the IMU offset from the optical origin (-17, +23.5, -30) mm
-      # ms from the moment a sample's orientation belongs to, until its telegram
-      # arrives. header.stamp is the smoothed arrival minus this. The turn rate
-      # belongs 5 ms earlier (README, "Timestamps"). 0 = go by the sensor's own
-      # stamps, which stray by some ms. Not used with time.source receive
+      # What header.stamp goes by, to be the moment of the orientation. The turn
+      # rate belongs 5 ms earlier (README, "Timestamps"). Not used with
+      # time.source receive.
+      # arrival: when the telegram arrived, smoothed, minus arrival_delay_ms.
+      #   Within 0.2 ms, as long as the network is even
+      # sensor:  the time the sensor writes into it, plus sensor_stamp_offset_ms.
+      #   Strays by 1 to 3 ms, but delays on the network don't matter
+      stamp_source: "arrival"
       arrival_delay_ms: 10.5
+      sensor_stamp_offset_ms: -5.3
       # diagonal variances (x, y, z); 0 = unknown
       orientation_covariance: [0.0, 0.0, 0.0]
       angular_velocity_covariance: [0.0, 0.0, 0.0]
       linear_acceleration_covariance: [0.0, 0.0, 0.0]
-      # Takes the accelerometer's offset out of lidar_imu (README, "The IMU's
-      # accelerometer"). Uncorrected it looks like 3 to 5 deg of tilt. Needs
+      # Takes the accelerometer's offset out of lidar_imu, both of the
+      # acceleration and of the orientation (README, "The IMU's accelerometer").
+      # Uncorrected it looks like 3 to 5 deg of tilt. Needs
       # diagnostics.status_period > 0 for the temperature. Whatever reads
       # lidar_imu must then not take an offset out itself.
       accelerometer:

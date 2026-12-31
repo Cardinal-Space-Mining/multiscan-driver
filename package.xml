@@ -18,10 +18,10 @@
   <depend>csm_utils</depend>
   <depend>zlib</depend>
   <depend>ament_index_cpp</depend>
-  <!-- include/multiscan_driver/multiscan_spec.hpp (header for consumers;
+  <!-- also include/multiscan_driver/multiscan_spec.hpp, for consumers;
        include/multiscan_driver/artifact_filter/ needs only the standard
-       library) -->
-  <build_export_depend>eigen</build_export_depend>
+       library -->
+  <depend>eigen</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_lint_auto</test_depend>

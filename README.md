@@ -95,8 +95,9 @@ default and units. In short:
   only compare the sensor's settings with these. Invalid values switch apply
   off.
 - **`time.source`:** see [Timestamps](#timestamps).
-- **`imu.*`:** frame, static TF, arrival delay (see [Timestamps](#timestamps)),
-  covariances, and the correction of the accelerometer (see [The IMU's accelerometer](#the-imus-accelerometer)).
+- **`imu.*`:** frame, static TF, what the stamps go by (see
+  [Timestamps](#timestamps)), covariances, and the correction of the
+  accelerometer (see [The IMU's accelerometer](#the-imus-accelerometer)).
 - **`diagnostics.status_period`:** how often the device state, temperature and
   contamination are read.
 
@@ -184,7 +185,13 @@ whoever needs them more exactly:
 **Why not the sensor's own stamps?** The IMU samples on an even beat, and its
 messages arrive on one, to 0.1 ms. But the times written into them stray from
 that beat by 1 to 3 ms (one standard deviation) over tens of seconds, on top of
-being 5 ms late. `imu.arrival_delay_ms: 0.0` brings them back.
+being 5 ms late.
+
+**If the network isn't even,** set `imu.stamp_source: sensor`. Then the stamps
+are the sensor's plus `imu.sensor_stamp_offset_ms`, -5.3 ms, the mean of seven
+runs. They stray as above, but delays on the way don't matter. By arrival,
+single late messages do no harm, but if most of them are late for longer than
+a quarter of a second, the stamps are late by as much.
 
 - **Single messages come late,** by up to 8 ms. So the arrival is smoothed over
   the last quarter of a second (`src/imu/imu_timing.hpp`).
@@ -216,7 +223,7 @@ without a synchronised sensor clock, but on a direct link it should be well
 under a millisecond.
 
 `time.source: receive` uses each telegram's arrival time (jittery). An IMU
-message is then stamped on arrival, without `imu.arrival_delay_ms`.
+message is then stamped on arrival, whatever `imu.stamp_source` says.
 `time.source: sensor` uses the sensor clock as is, which only makes sense if
 the sensor is synchronised. On firmware 2.3:
 
@@ -242,8 +249,9 @@ than a constant to subtract:
   undoes it. Nothing it sends says that this has happened, and subtracting the
   offset again would tilt everything the other way.
 
-`imu.accelerometer.correct: true` takes the offset out of `lidar_imu` by the
-sensor's temperature, and watches for the self-correction
+`imu.accelerometer.correct: true` takes the offset out of `lidar_imu`, of the
+acceleration and of the orientation, by the sensor's temperature. It watches for
+the self-correction
 (`src/imu/accelerometer_correction.hpp` says how). On the bench it noticed all
 seven recorded ones within 4 s of lying still. If one happened while the robot moves, it
 is noticed when the robot next stands still. If the driver starts later than
@@ -256,12 +264,37 @@ driver already running,** or start the driver within a minute.
   `lidar_imu` takes out itself (cardinal_perception's `imu.accel_offset`) to
   zero.
 - **It is for one sensor.** With another serial number nothing is corrected.
-- **The orientation in `lidar_imu` isn't corrected.** The sensor works it out
-  from the uncorrected accelerometer, so its roll and pitch are off by the same
-  3 to 5°. Changes of the orientation, and the heading, are fine.
 - The IMU sits (-17, +23.5, -30) mm from the optical origin. While the sensor
   turns, that adds a little acceleration (0.1 m/s² at 90°/s), which isn't taken
   out. The correction only judges the state at rest.
+
+### The orientation
+
+The sensor works its orientation out from the uncorrected accelerometer, so its
+roll and pitch are off by the same 3 to 5°. But not steadily: at rest it stops
+up to 1° short of its own accelerometer, and while it turns slowly it is pulled
+there by some °/s, which looks like turning. So the driver doesn't turn it by a
+fixed angle. It follows up by itself, with the gyro and the corrected
+acceleration, and levels the sensor's orientation by that
+(`src/imu/orientation_correction.hpp`). The heading stays the sensor's.
+
+| Tilt off by | Sensor | Levelled |
+|---|---:|---:|
+| on the bench, at rest | 0.1 to 4.9° | 0.02 to 0.3° |
+| on the bench, just after a tilt, usually / at worst | 1.6 to 3.5° / 5.7° | 0.2 to 2.0° / 4.4° |
+| on LANCE-2 at KSC, at rest | 2.8 and 3.4° | 0.03° |
+| on LANCE-2, just after driving, usually / at worst | 2.5 and 3.3° / 4.4° | 0.4° / 3.3° |
+
+These are medians of recordings, against the corrected acceleration. The worst
+one on the robot followed a blow that turned the sensor at 239°/s, the one on the
+bench a self-correction that wasn't noticed yet. The turning that the gyro
+didn't see fell from 0.5 to 8°/s to 0.2 to 0.3 on the bench. On the robot it
+stayed at 0.4°/s: there the shaking drowns the sensor's pulling.
+
+After a self-correction it takes some seconds until it is level again. The
+orientation then changes smoothly, without a jump.
+
+### The calibration
 
 The calibration and its data are in csm-dev,
 `notebook/2026-12-lidar-imu`. It was measured from 23 to 51 °C; beyond that

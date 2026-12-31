@@ -70,6 +70,9 @@ namespace multiscan
 
 /* From the moment of the orientation to the arrival of its telegram. */
 constexpr double IMU_ARRIVAL_DELAY_MS = 10.5;
+/* From the time in the telegram to that moment, on average: it is 3.7 to 6.4 ms
+ * late in the seven runs. */
+constexpr double IMU_SENSOR_STAMP_OFFSET_MS = -5.3;
 
 class ImuTiming
 {

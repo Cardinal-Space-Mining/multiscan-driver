@@ -73,6 +73,7 @@
 #include "frame_assembler.hpp"
 #include "ghost/ghost_filter_worker.hpp"
 #include "imu/accelerometer_correction.hpp"
+#include "imu/orientation_correction.hpp"
 #include "net/udp_receiver.hpp"
 #include "node/diagnostics.hpp"
 #include "node/driver_config.hpp"
@@ -147,8 +148,10 @@ protected:
         std::span<const uint8_t> datagram,
         uint64_t receive_time_ns);
     void handleImu(std::span<const uint8_t> datagram, uint64_t receive_time_ns);
-    /* Does nothing unless imu.accelerometer.correct is on. */
-    void correctAccelerometer(compact::ImuSample& sample);
+    /* Takes the accelerometer's offset out, of the orientation too. Does
+     * nothing unless imu.accelerometer.correct is on. */
+    void correctImu(compact::ImuSample& sample);
+    void logImuState(AccelerometerCorrection::ImuState state);
     void forwardFrames();
     /* host - sensor clock offset (ns) for a scan telegram, per time.source;
      * every telegram also feeds the clock estimator. */
@@ -192,6 +195,7 @@ protected:
     // --- Accelerometer (imu.accelerometer.correct) ---------------------------
     // Receive thread only, after the constructor
     std::unique_ptr<AccelerometerCorrection> accelerometer_correction;
+    OrientationCorrection orientation_correction;
     bool is_calibrated_sensor{false};
 
     // --- Publishing ----------------------------------------------------------

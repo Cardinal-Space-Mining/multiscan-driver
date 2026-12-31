@@ -75,9 +75,10 @@ inline std::vector<RecordedImuSample> readImuRecording(const std::string& path)
     {
         unsigned long long time_us;
         int acceleration[3], angular_velocity[3], temperature;
+        int orientation[4]{};  // not in every recording
         if (std::sscanf(
                 line,
-                "%llu %d %d %d %d %d %d %d",
+                "%llu %d %d %d %d %d %d %d %d %d %d %d",
                 &time_us,
                 &acceleration[0],
                 &acceleration[1],
@@ -85,7 +86,11 @@ inline std::vector<RecordedImuSample> readImuRecording(const std::string& path)
                 &angular_velocity[0],
                 &angular_velocity[1],
                 &angular_velocity[2],
-                &temperature) != 8)
+                &temperature,
+                &orientation[0],
+                &orientation[1],
+                &orientation[2],
+                &orientation[3]) < 8)
         {
             continue;  // comment
         }
@@ -96,6 +101,10 @@ inline std::vector<RecordedImuSample> readImuRecording(const std::string& path)
             recorded.sample.acceleration[axis] = acceleration[axis] * 1e-3f;
             recorded.sample.angular_velocity[axis] =
                 angular_velocity[axis] * 1e-5f;
+        }
+        for (size_t i = 0; i < 4; i++)
+        {
+            recorded.sample.orientation[i] = orientation[i] * 1e-4f;
         }
         recorded.temperature_c = temperature * 0.01;
     }

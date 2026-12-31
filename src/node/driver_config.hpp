@@ -42,10 +42,11 @@
  */
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include <Eigen/Core>
 
 #include <rclcpp/rclcpp.hpp>
 
@@ -66,6 +67,15 @@ enum class TimeSource
 };
 
 const char* timeSourceName(TimeSource source);
+
+/* What the stamps of the IMU samples go by, unless TimeSource is Receive. */
+enum class ImuStampSource
+{
+    Arrival,  // when their telegrams arrive (ImuTiming)
+    Sensor,   // the time in the telegram, which strays by some ms
+};
+
+const char* imuStampSourceName(ImuStampSource source);
 
 
 struct DriverConfig
@@ -101,13 +111,17 @@ public:
     {
         std::string frame_id;  // "": the lidar frame
         bool publish_tf{true};
-        /* How long after the moment of its orientation a sample arrives
-         * (imu_timing.hpp). 0: go by the time in the telegram instead. */
+        ImuStampSource stamp_source{ImuStampSource::Arrival};
+        /* How long after the moment of its orientation a sample arrives, for
+         * ImuStampSource::Arrival (imu_timing.hpp). */
         double arrival_delay_ms{IMU_ARRIVAL_DELAY_MS};
-        std::array<double, 3> orientation_covariance{};
-        std::array<double, 3> angular_velocity_covariance{};
-        std::array<double, 3> linear_acceleration_covariance{};
-        /* Take the accelerometer's offset out (AccelerometerCorrection). */
+        /* Added to the time in the telegram, for ImuStampSource::Sensor. */
+        double sensor_stamp_offset_ms{IMU_SENSOR_STAMP_OFFSET_MS};
+        Eigen::Vector3d orientation_covariance{0., 0., 0.};
+        Eigen::Vector3d angular_velocity_covariance{0., 0., 0.};
+        Eigen::Vector3d linear_acceleration_covariance{0., 0., 0.};
+        /* Take the accelerometer's offset out, of the orientation too
+         * (AccelerometerCorrection, OrientationCorrection). */
         bool correct_accelerometer{false};
         /* The sensor the calibration belongs to; "": any. */
         std::string calibrated_serial;

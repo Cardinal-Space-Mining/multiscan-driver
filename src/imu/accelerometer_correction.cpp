@@ -41,6 +41,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <Eigen/Geometry>
+
 
 namespace multiscan
 {
@@ -48,7 +50,7 @@ namespace multiscan
 namespace
 {
 
-using Vector = std::array<double, 3>;
+using Eigen::Vector3d;
 using ImuState = AccelerometerCorrection::ImuState;
 
 /* Between 9.780 (equator) and 9.832 (poles); 9.79 to 9.80 in Florida and
@@ -101,37 +103,6 @@ constexpr double MAX_COLLECTED_EVIDENCE = 6.;  // of all
 constexpr double SWITCH_EVIDENCE = 4.;         // against the state, to leave it
 constexpr double CONFIRM_EVIDENCE = 2.;        // for an assumed state
 
-double dot(const Vector& a, const Vector& b)
-{
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-double length(const Vector& vector) { return std::sqrt(dot(vector, vector)); }
-
-Vector cross(const Vector& a, const Vector& b)
-{
-    return {
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0]};
-}
-
-/* a + scale * b */
-Vector addScaled(const Vector& a, double scale, const Vector& b)
-{
-    return {a[0] + scale * b[0], a[1] + scale * b[1], a[2] + scale * b[2]};
-}
-
-Vector scaled(const Vector& vector, double scale)
-{
-    return {vector[0] * scale, vector[1] * scale, vector[2] * scale};
-}
-
-Vector subtract(const Vector& a, const Vector& b)
-{
-    return addScaled(a, -1., b);
-}
-
 /* The log-likelihood ratio of the first against the second, from their
  * misfits (in sigma). None if both are too large to say anything. */
 double compareMisfits(double first, double second)
@@ -147,13 +118,11 @@ double compareMisfits(double first, double second)
 
 
 
-Vector AccelerometerCalibration::offsetAt(double temperature_c) const
+Vector3d AccelerometerCalibration::offsetAt(double temperature_c) const
 {
     const double warmer = temperature_c - this->temperature_c;
-    return addScaled(
-        addScaled(this->offset, warmer, this->per_degree),
-        warmer * warmer,
-        this->per_degree_squared);
+    return this->offset + warmer * this->per_degree +
+           warmer * warmer * this->per_degree_squared;
 }
 
 const char* imuStateName(ImuState state)
@@ -191,14 +160,11 @@ void AccelerometerCorrection::setTemperature(double temperature_c)
 
 bool AccelerometerCorrection::correct(compact::ImuSample& sample)
 {
-    const Vector acceleration{
-        sample.acceleration[0],
-        sample.acceleration[1],
-        sample.acceleration[2]};
-    const Vector angular_velocity{
-        sample.angular_velocity[0],
-        sample.angular_velocity[1],
-        sample.angular_velocity[2]};
+    Eigen::Map<Eigen::Vector3f> sample_acceleration{sample.acceleration.data()};
+    const Vector3d acceleration = sample_acceleration.cast<double>();
+    const Vector3d angular_velocity =
+        Eigen::Map<const Eigen::Vector3f>{sample.angular_velocity.data()}
+            .cast<double>();
 
     // --- Time ---
     if (!this->has_sample ||
@@ -227,44 +193,40 @@ bool AccelerometerCorrection::correct(compact::ImuSample& sample)
         this->block.num_samples == BLOCK_SAMPLES && this->finishBlock();
 
     // --- Correct ---
-    const Vector corrected =
-        this->trueAcceleration(acceleration, this->imu_state);
-    for (size_t axis = 0; axis < 3; axis++)
-    {
-        sample.acceleration[axis] = static_cast<float>(corrected[axis]);
-    }
+    sample_acceleration =
+        this->trueAcceleration(acceleration, this->imu_state).cast<float>();
     return changed;
 }
 
-Vector AccelerometerCorrection::offset() const
+Vector3d AccelerometerCorrection::offset() const
 {
-    return this->temperature_c ? this->offsetIn(this->imu_state) : Vector{};
+    if (!this->temperature_c)
+    {
+        return Vector3d::Zero();
+    }
+    return this->offsetIn(this->imu_state);
 }
 
-Vector AccelerometerCorrection::offsetIn(ImuState state) const
+Vector3d AccelerometerCorrection::offsetIn(ImuState state) const
 {
-    const Vector raw_offset = this->calibration.offsetAt(*this->temperature_c);
+    const Vector3d raw_offset =
+        this->calibration.offsetAt(*this->temperature_c);
     if (state == ImuState::Raw)
     {
         return raw_offset;
     }
     // In the raw state, or if it wasn't seen: as if it had just happened
-    return subtract(
-        raw_offset,
-        this->calibration.offsetAt(this->self_correction_temperature_c.value_or(
-            *this->temperature_c)));
+    return raw_offset - this->calibration.offsetAt(
+                            this->self_correction_temperature_c.value_or(
+                                *this->temperature_c));
 }
 
-Vector AccelerometerCorrection::trueAcceleration(
-    const Vector& reading,
+Vector3d AccelerometerCorrection::trueAcceleration(
+    const Vector3d& reading,
     ImuState state) const
 {
-    Vector acceleration = subtract(reading, this->offsetIn(state));
-    for (size_t axis = 0; axis < 3; axis++)
-    {
-        acceleration[axis] /= this->calibration.scale[axis];
-    }
-    return acceleration;
+    return (reading - this->offsetIn(state))
+        .cwiseQuotient(this->calibration.scale);
 }
 
 
@@ -282,7 +244,7 @@ void AccelerometerCorrection::startOver(uint64_t time_us)
     this->self_correction_temperature_c.reset();
     this->collected_evidence =
         this->state_basis == Basis::SwitchedOn ? MAX_COLLECTED_EVIDENCE : 0.;
-    this->gyro_offset = {};
+    this->gyro_offset.setZero();
     this->forgetReference();
 }
 
@@ -296,39 +258,26 @@ void AccelerometerCorrection::forgetReference()
 /* Turns the reference as a direction fixed in the world turns in the
  * sensor's axes. */
 void AccelerometerCorrection::carryReference(
-    const Vector& angular_velocity,
+    const Vector3d& angular_velocity,
     double seconds)
 {
     if (!this->has_reference)
     {
         return;
     }
-    const Vector turn =
-        scaled(subtract(angular_velocity, this->gyro_offset), -seconds);
-    const double angle = length(turn);
+    const Vector3d turn = (angular_velocity - this->gyro_offset) * seconds;
+    const double angle = turn.norm();
     this->reference_age_s += seconds;
     this->reference_turned_rad += angle;
-    if (angle < 1e-9)
-    {
-        return;
-    }
-    // Rodrigues' formula
-    const Vector axis = scaled(turn, 1. / angle);
-    const Vector& up = this->reference_up;
-    const Vector turned = addScaled(
-        addScaled(
-            scaled(up, std::cos(angle)),
-            std::sin(angle),
-            cross(axis, up)),
-        dot(axis, up) * (1. - std::cos(angle)),
-        axis);
-    this->reference_up = scaled(turned, 1. / length(turned));
+    this->reference_up =
+        Eigen::AngleAxisd{-angle, turn.normalized()} * this->reference_up;
+    this->reference_up.normalize();
 }
 
-void AccelerometerCorrection::updateReference(const Vector& acceleration)
+void AccelerometerCorrection::updateReference(const Vector3d& acceleration)
 {
-    const Vector up = this->trueAcceleration(acceleration, this->imu_state);
-    this->reference_up = scaled(up, 1. / length(up));
+    this->reference_up =
+        this->trueAcceleration(acceleration, this->imu_state).normalized();
     this->reference_age_s = 0.;
     this->reference_turned_rad = 0.;
     this->has_reference = true;
@@ -339,17 +288,13 @@ void AccelerometerCorrection::updateReference(const Vector& acceleration)
 // --- State -------------------------------------------------------------------
 
 void AccelerometerCorrection::addToBlock(
-    const Vector& acceleration,
-    const Vector& angular_velocity)
+    const Vector3d& acceleration,
+    const Vector3d& angular_velocity)
 {
     this->block.num_samples++;
-    for (size_t axis = 0; axis < 3; axis++)
-    {
-        this->block.acceleration[axis] += acceleration[axis];
-        this->block.acceleration_squared[axis] +=
-            acceleration[axis] * acceleration[axis];
-        this->block.angular_velocity[axis] += angular_velocity[axis];
-    }
+    this->block.acceleration += acceleration;
+    this->block.acceleration_squared += acceleration.cwiseAbs2();
+    this->block.angular_velocity += angular_velocity;
 }
 
 std::optional<AccelerometerCorrection::Rest> AccelerometerCorrection::restIn(
@@ -357,17 +302,14 @@ std::optional<AccelerometerCorrection::Rest> AccelerometerCorrection::restIn(
 {
     const double share = 1. / block.num_samples;
     Rest rest{
-        .acceleration = scaled(block.acceleration, share),
-        .angular_velocity = scaled(block.angular_velocity, share)};
-    double variance = 0.;
-    for (size_t axis = 0; axis < 3; axis++)
-    {
-        variance += block.acceleration_squared[axis] * share -
-                    rest.acceleration[axis] * rest.acceleration[axis];
-    }
+        .acceleration = block.acceleration * share,
+        .angular_velocity = block.angular_velocity * share};
+    const double variance =
+        (block.acceleration_squared * share - rest.acceleration.cwiseAbs2())
+            .sum();
     const double deviation = std::sqrt(std::max(0., variance));
     if (deviation > REST_MAX_DEVIATION ||
-        length(rest.angular_velocity) > REST_MAX_TURN_RATE)
+        rest.angular_velocity.norm() > REST_MAX_TURN_RATE)
     {
         return std::nullopt;
     }
@@ -386,8 +328,7 @@ bool AccelerometerCorrection::finishBlock()
         return false;
     }
     // A single block can look like a rest in the middle of a movement
-    const double change =
-        length(subtract(rest->acceleration, previous->acceleration));
+    const double change = (rest->acceleration - previous->acceleration).norm();
     const double sigma =
         std::hypot(JUMP_SIGMA, std::hypot(rest->sigma, previous->sigma));
     if (change > REST_MAX_CHANGE * sigma)
@@ -396,10 +337,8 @@ bool AccelerometerCorrection::finishBlock()
     }
 
     const bool changed = this->watchState(*rest);
-    this->gyro_offset = addScaled(
-        scaled(this->gyro_offset, 1. - GYRO_OFFSET_WEIGHT),
-        GYRO_OFFSET_WEIGHT,
-        rest->angular_velocity);
+    this->gyro_offset +=
+        GYRO_OFFSET_WEIGHT * (rest->angular_velocity - this->gyro_offset);
     this->updateReference(rest->acceleration);
     return changed;
 }
@@ -411,10 +350,10 @@ bool AccelerometerCorrection::watchState(const Rest& rest)
         this->evidenceOfRaw(rest),
         -MAX_LENGTH_EVIDENCE,
         MAX_LENGTH_EVIDENCE);
+    const bool length_agrees = evidence_of_raw < -JUMP_LENGTH_EVIDENCE;
     // It never goes back to Raw without a restart
-    if (this->imu_state == ImuState::Raw &&
-        evidence_of_raw<-JUMP_LENGTH_EVIDENCE&& this->evidenceOfJump(rest)>
-            JUMP_EVIDENCE)
+    if (this->imu_state == ImuState::Raw && length_agrees &&
+        this->evidenceOfJump(rest) > JUMP_EVIDENCE)
     {
         this->enterState(
             ImuState::SelfCorrected,
@@ -462,9 +401,10 @@ double AccelerometerCorrection::evidenceOfRaw(const Rest& rest) const
 {
     const double sigma = std::hypot(LENGTH_SIGMA, rest.sigma);
     const double length_raw =
-        length(this->trueAcceleration(rest.acceleration, ImuState::Raw));
-    const double length_self_corrected = length(
-        this->trueAcceleration(rest.acceleration, ImuState::SelfCorrected));
+        this->trueAcceleration(rest.acceleration, ImuState::Raw).norm();
+    const double length_self_corrected =
+        this->trueAcceleration(rest.acceleration, ImuState::SelfCorrected)
+            .norm();
     if (std::abs(length_raw - length_self_corrected) < MIN_LENGTH_DIFFERENCE)
     {
         return 0.;
@@ -488,10 +428,8 @@ double AccelerometerCorrection::evidenceOfJump(const Rest& rest) const
         std::hypot(JUMP_SIGMA, rest.sigma, GRAVITY * carry_sigma);
     const auto misfit = [&](ImuState state)
     {
-        const Vector up = this->trueAcceleration(rest.acceleration, state);
-        const Vector across =
-            addScaled(up, -dot(up, this->reference_up), this->reference_up);
-        return length(across) / sigma;
+        const Vector3d up = this->trueAcceleration(rest.acceleration, state);
+        return up.cross(this->reference_up).norm() / sigma;
     };
     return compareMisfits(
         misfit(ImuState::SelfCorrected),

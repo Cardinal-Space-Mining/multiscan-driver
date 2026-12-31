@@ -40,6 +40,7 @@
 #include "node/multiscan_node.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 
 #include <ament_index_cpp/get_package_share_path.hpp>
@@ -440,18 +441,22 @@ uint64_t MultiscanNode::imuStampNs(
     }
 
     // --- By the time in the telegram ---
-    if (this->config.imu.arrival_delay_ms <= 0.)
+    if (this->config.imu.stamp_source == ImuStampSource::Sensor)
     {
+        const int64_t offset_ns =
+            std::llround(this->config.imu.sensor_stamp_offset_ms * 1e6);
         if (source == TimeSource::Sensor)
         {
-            return sample_time_us * 1000;
+            return sample_time_us * 1000 + offset_ns;
+        }
+        if (!this->clock_estimator.valid())
+        {
+            return receive_time_ns;  // until the first scan telegram
         }
         // IMU telegrams carry no transmit time, only the sample time: they
         // use the offset estimated from the scan telegrams
-        return this->clock_estimator.valid() ? this->clock_estimator.toHostNs(
-                                                   sample_time_us,
-                                                   receive_time_ns)
-                                             : receive_time_ns;
+        return this->clock_estimator.toHostNs(sample_time_us, receive_time_ns) +
+               offset_ns;
     }
 
     // --- By the arrival ---

@@ -376,14 +376,16 @@ StatusMsg DiagnosticsReporter::timeStatus(const Period& period) const
         status,
         "Delay above estimate, max [us]",
         formatNumber("%.0f", state.clock.block_max_delay_ns * 1e-3));
+    const DriverConfig::Imu& imu = this->config.imu;
     addValue(
         status,
-        "IMU arrival delay [ms]",
-        this->config.time_source == TimeSource::Receive
-            ? "none, stamped on arrival"
-        : this->config.imu.arrival_delay_ms > 0.
-            ? formatNumber("%.1f", this->config.imu.arrival_delay_ms)
-            : "none, stamped by the sensor");
+        "IMU stamps",
+        this->config.time_source == TimeSource::Receive ? "arrival as it is"
+        : imu.stamp_source == ImuStampSource::Arrival
+            ? formatNumber("arrival %+.1f ms", -imu.arrival_delay_ms)
+            : formatNumber(
+                  "the sensor's %+.1f ms",
+                  imu.sensor_stamp_offset_ms));
     addValue(status, "Clock restarts", std::to_string(state.clock.restarts));
     addValue(status, "Clock steps", std::to_string(state.clock.steps));
     return status;

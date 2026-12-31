@@ -46,16 +46,18 @@
 #include <functional>
 #include <random>
 
+#include <Eigen/Geometry>
+
 #include "imu/accelerometer_correction.hpp"
 #include "support/imu_recording.hpp"
 #include "support/mscap.hpp"
 
 using multiscan::AccelerometerCorrection;
-using multiscan::TEAM_SENSOR_CALIBRATION;
+using multiscan::DEFAULT_CALIBRATION;
 using ms_test::RecordedImuSample;
 using ImuState = AccelerometerCorrection::ImuState;
 using Basis = AccelerometerCorrection::Basis;
-using Vector = std::array<double, 3>;
+using Vector = Eigen::Vector3d;
 
 namespace
 {
@@ -68,11 +70,7 @@ const Vector UP_ON_ROBOT{-0.34202, 0., -0.93969};
 
 double angleDeg(const Vector& a, const Vector& b)
 {
-    const double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const double lengths = std::sqrt(
-        (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) *
-        (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]));
-    return std::acos(std::min(1., dot / lengths)) * 180. / M_PI;
+    return std::atan2(a.cross(b).norm(), a.dot(b)) * 180. / M_PI;
 }
 
 Vector accelerationOf(const multiscan::compact::ImuSample& sample)
@@ -113,11 +111,11 @@ public:
         recorded.temperature_c = temperature_c;
         recorded.sample.time_us = this->time_us;
         this->time_us += SAMPLE_PERIOD_US;
-        const Vector offset = TEAM_SENSOR_CALIBRATION.offsetAt(temperature_c);
+        const Vector offset = DEFAULT_CALIBRATION.offsetAt(temperature_c);
         for (size_t axis = 0; axis < 3; axis++)
         {
             recorded.sample.acceleration[axis] = static_cast<float>(
-                TEAM_SENSOR_CALIBRATION.scale[axis] * GRAVITY * up[axis] +
+                DEFAULT_CALIBRATION.scale[axis] * GRAVITY * up[axis] +
                 offset[axis] - this->taken_out[axis] + this->noise(this->rng));
         }
         return recorded;
@@ -125,12 +123,12 @@ public:
 
     void correctItself(double temperature_c)
     {
-        this->taken_out = TEAM_SENSOR_CALIBRATION.offsetAt(temperature_c);
+        this->taken_out = DEFAULT_CALIBRATION.offsetAt(temperature_c);
     }
 
     void restart(uint64_t time_us)
     {
-        this->taken_out = {};
+        this->taken_out.setZero();
         this->time_us = time_us;
     }
 
@@ -138,7 +136,7 @@ public:
     uint64_t time_us{LONG_AFTER_START_US};
 
 protected:
-    Vector taken_out{};
+    Vector taken_out{0., 0., 0.};
     std::mt19937 rng{7};
     std::normal_distribution<double> noise{0., 0.015};
 };
@@ -155,7 +153,7 @@ double worstTiltDeg(
     double worst = 0.;
     for (int second = 0; second < static_cast<int>(seconds); second++)
     {
-        Vector sum{};
+        Vector sum = Vector::Zero();
         for (int i = 0; i < 100; i++)
         {
             const double temperature_c = temperatureAt(second + i * 0.01);
@@ -187,7 +185,7 @@ TEST(AccelerometerCorrection, NoticesTheRealSelfCorrection)
     const auto recording =
         ms_test::readImuRecording(ms_test::fixture("imu_tilts.csv.gz"));
     ASSERT_GT(recording.size(), 15000u);
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     const std::vector<double> changes = run(correction, recording);
     ASSERT_EQ(changes.size(), 1u);
     EXPECT_GT(changes[0], 75.8);  // it happened at 76 s
@@ -208,7 +206,7 @@ TEST(AccelerometerCorrection, NoFalseAlarmOnTheRobot)
         {
             recorded.temperature_c += warmer;
         }
-        AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+        AccelerometerCorrection correction{DEFAULT_CALIBRATION};
         EXPECT_TRUE(run(correction, shifted).empty()) << warmer;
         EXPECT_EQ(correction.basis(), Basis::Measured) << warmer;
     }
@@ -229,14 +227,14 @@ TEST(AccelerometerCorrection, NoticesASelfCorrectionOnTheRobot)
             continue;
         }
         const Vector offset =
-            TEAM_SENSOR_CALIBRATION.offsetAt(recorded.temperature_c);
+            DEFAULT_CALIBRATION.offsetAt(recorded.temperature_c);
         for (size_t axis = 0; axis < 3; axis++)
         {
             recorded.sample.acceleration[axis] -=
                 static_cast<float>(offset[axis]);
         }
     }
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     const std::vector<double> changes = run(correction, recording);
     ASSERT_EQ(changes.size(), 1u);
     EXPECT_GT(changes[0], HAPPENS_AT_S);
@@ -247,13 +245,13 @@ TEST(AccelerometerCorrection, TellsTheStateWhenStartedLate)
 {
     const auto recording = ms_test::readImuRecording(
         ms_test::fixture("imu_self_corrected.csv.gz"));
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     const std::vector<double> changes = run(correction, recording);
     ASSERT_EQ(changes.size(), 1u);
     EXPECT_LT(changes[0], 3.);
     EXPECT_EQ(correction.state(), ImuState::SelfCorrected);
     // Not seen happening, so nothing is known to take out
-    EXPECT_EQ(correction.offset(), Vector{});
+    EXPECT_EQ(correction.offset(), Vector::Zero());
 }
 
 
@@ -264,7 +262,7 @@ TEST(AccelerometerCorrection, FollowsTheTemperature)
 {
     const auto warmUp = [](double time_s) { return 20. + time_s * 0.05; };
     MadeUpSensor sensor;
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     EXPECT_LT(worstTiltDeg(sensor, correction, 600., 0., warmUp), 0.05);
     EXPECT_EQ(correction.state(), ImuState::Raw);
 }
@@ -273,7 +271,7 @@ TEST(AccelerometerCorrection, FollowsTheTemperature)
 TEST(AccelerometerCorrection, FollowsTheTemperatureAfterASelfCorrection)
 {
     MadeUpSensor sensor;
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     worstTiltDeg(sensor, correction, 5., 0., [](double) { return 25.; });
     sensor.correctItself(25.);
     const auto warmUp = [](double time_s) { return 25. + time_s * 0.05; };
@@ -285,7 +283,7 @@ TEST(AccelerometerCorrection, SensorRestartMeansRaw)
 {
     const auto constant = [](double) { return 40.; };
     MadeUpSensor sensor;
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     sensor.correctItself(40.);
     worstTiltDeg(sensor, correction, 5., 0., constant);
     ASSERT_EQ(correction.state(), ImuState::SelfCorrected);
@@ -297,7 +295,7 @@ TEST(AccelerometerCorrection, SensorRestartMeansRaw)
 TEST(AccelerometerCorrection, KnowsTheStateRightAfterSwitchingOn)
 {
     MadeUpSensor sensor;
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     correction.setTemperature(25.);
     EXPECT_EQ(correction.basis(), Basis::Assumed);
     sensor.restart(30'000'000);
@@ -309,7 +307,7 @@ TEST(AccelerometerCorrection, KnowsTheStateRightAfterSwitchingOn)
 TEST(AccelerometerCorrection, LeavesSamplesAloneWithoutATemperature)
 {
     MadeUpSensor sensor;
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     correction.setTemperature(std::nan(""));
     for (int i = 0; i < 500; i++)
     {
@@ -325,7 +323,7 @@ TEST(AccelerometerCorrection, LeavesSamplesAloneWithoutATemperature)
 TEST(AccelerometerCorrection, TouchesOnlyTheAcceleration)
 {
     MadeUpSensor sensor;
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     correction.setTemperature(46.7);
     auto sample = sensor.next(UP_ON_ROBOT, 46.7).sample;
     sample.orientation = {0.5f, 0.5f, 0.5f, 0.5f};
@@ -345,7 +343,7 @@ TEST(AccelerometerCorrection, TouchesOnlyTheAcceleration)
 TEST(AccelerometerCorrection, SurvivesAGapInTheData)
 {
     MadeUpSensor sensor;
-    AccelerometerCorrection correction{TEAM_SENSOR_CALIBRATION};
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
     correction.setTemperature(40.);
     const double lean = 4. * M_PI / 180.;
     const Vector leaning{

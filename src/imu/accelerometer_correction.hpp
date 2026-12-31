@@ -62,14 +62,15 @@
  *    sensor the two states differ by only 0.07 (warm) to 0.17 m/s^2 (cold),
  *    so it is collected over a few seconds.
  *
- *  The attitude in the IMU's telegrams follows the uncorrected accelerometer,
- *  and is not changed here.
+ *  The orientation in the IMU's telegrams leans by the same offset.
+ *  orientation_correction.hpp puts that right, with what comes out here.
  */
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <optional>
+
+#include <Eigen/Core>
 
 #include "compact/decoder.hpp"
 
@@ -83,14 +84,14 @@ namespace multiscan
 struct AccelerometerCalibration
 {
 public:
-    std::array<double, 3> scale{1., 1., 1.};
+    Eigen::Vector3d scale{1., 1., 1.};
     double temperature_c{0.};
-    std::array<double, 3> offset{};              // m/s^2, at temperature_c
-    std::array<double, 3> per_degree{};          // m/s^2 per C
-    std::array<double, 3> per_degree_squared{};  // m/s^2 per C^2
+    Eigen::Vector3d offset{0., 0., 0.};              // m/s^2, at temperature_c
+    Eigen::Vector3d per_degree{0., 0., 0.};          // m/s^2 per C
+    Eigen::Vector3d per_degree_squared{0., 0., 0.};  // m/s^2 per C^2
 
 public:
-    std::array<double, 3> offsetAt(double temperature_c) const;
+    Eigen::Vector3d offsetAt(double temperature_c) const;
 };
 
 
@@ -98,8 +99,8 @@ public:
  * six sides at 46.7 C, the change from warming to 51 C and cooling again
  * (23 to 51 C). The six sides at 25 C agree with it in y and z; x was
  * 0.07 m/s^2 higher, 0.35 deg of tilt on LANCE-2. */
-inline constexpr const char* TEAM_SENSOR_SERIAL = "23170008";
-inline constexpr AccelerometerCalibration TEAM_SENSOR_CALIBRATION{
+inline constexpr const char* DEFAULT_CALIBRATED_SERIAL = "23170008";
+inline const AccelerometerCalibration DEFAULT_CALIBRATION{
     .scale = {    0.998,    1.0079,    1.0025},
     .temperature_c = 46.7,
     .offset = {    0.449,    -0.159,    -0.242},
@@ -145,33 +146,37 @@ public:
     Basis basis() const { return this->state_basis; }
     bool hasTemperature() const { return this->temperature_c.has_value(); }
     /* What is being taken out now (m/s^2). */
-    std::array<double, 3> offset() const;
+    Eigen::Vector3d offset() const;
+    /* What the gyro reads at rest (rad/s). Zero until the first rest. */
+    const Eigen::Vector3d& gyroOffset() const { return this->gyro_offset; }
 
 protected:
-    using Vector = std::array<double, 3>;
-
     /* Sums over a block of samples. */
     struct Block
     {
         uint32_t num_samples{0};
-        Vector acceleration{};
-        Vector acceleration_squared{};
-        Vector angular_velocity{};
+        Eigen::Vector3d acceleration{0., 0., 0.};
+        Eigen::Vector3d acceleration_squared{0., 0., 0.};
+        Eigen::Vector3d angular_velocity{0., 0., 0.};
     };
 
     /* What a block at rest measured. */
     struct Rest
     {
-        Vector acceleration{};      // m/s^2, mean
-        Vector angular_velocity{};  // rad/s, mean
-        double sigma{0.};           // of the mean acceleration, m/s^2
+        Eigen::Vector3d acceleration{0., 0., 0.};      // m/s^2, mean
+        Eigen::Vector3d angular_velocity{0., 0., 0.};  // rad/s, mean
+        double sigma{0.};  // of the mean acceleration, m/s^2
     };
 
 protected:
     void startOver(uint64_t time_us);
     void forgetReference();
-    void carryReference(const Vector& angular_velocity, double seconds);
-    void addToBlock(const Vector& acceleration, const Vector& angular_velocity);
+    void carryReference(
+        const Eigen::Vector3d& angular_velocity,
+        double seconds);
+    void addToBlock(
+        const Eigen::Vector3d& acceleration,
+        const Eigen::Vector3d& angular_velocity);
     /* The block's means, unless the sensor moved or shook too much. */
     static std::optional<Rest> restIn(const Block& block);
     /* A full block. Returns true if the state changed. */
@@ -182,11 +187,13 @@ protected:
     double evidenceOfRaw(const Rest& rest) const;
     double evidenceOfJump(const Rest& rest) const;
     /* The offset the IMU would have in that state now. */
-    Vector offsetIn(ImuState state) const;
+    Eigen::Vector3d offsetIn(ImuState state) const;
     /* The true acceleration, if the IMU is in that state. */
-    Vector trueAcceleration(const Vector& reading, ImuState state) const;
+    Eigen::Vector3d trueAcceleration(
+        const Eigen::Vector3d& reading,
+        ImuState state) const;
     void enterState(ImuState state, bool seen_happening);
-    void updateReference(const Vector& acceleration);
+    void updateReference(const Eigen::Vector3d& acceleration);
 
 protected:
     AccelerometerCalibration calibration;
@@ -208,10 +215,13 @@ protected:
 
     // --- Reference: up at the last rest, carried along by the gyro -----------
     bool has_reference{false};
-    Vector reference_up{};  // unit length, sensor axes
+    Eigen::Vector3d reference_up{0., 0., 0.};  // unit length, sensor axes
     double reference_age_s{0.};
     double reference_turned_rad{0.};  // all turning since, not the net angle
-    Vector gyro_offset{};             // rad/s, its mean at the last rests
+    Eigen::Vector3d gyro_offset{
+        0.,
+        0.,
+        0.};  // rad/s, its mean at the last rests
 
     Block block;
     std::optional<Rest> previous_rest;  // of the block before, if it was one

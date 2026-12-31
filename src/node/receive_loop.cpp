@@ -334,22 +334,30 @@ void MultiscanNode::handleImu(
             compact::toString(error));
         return;
     }
-    this->correctAccelerometer(sample);
+    this->correctImu(sample);
     this->publishImu(sample, receive_time_ns);
 }
 
-void MultiscanNode::correctAccelerometer(compact::ImuSample& sample)
+void MultiscanNode::correctImu(compact::ImuSample& sample)
 {
     if (!this->accelerometer_correction || !this->is_calibrated_sensor)
     {
         return;
     }
     AccelerometerCorrection& correction = *this->accelerometer_correction;
-    if (!correction.correct(sample))
+    if (correction.correct(sample))
     {
-        return;
+        this->logImuState(correction.state());
     }
-    if (correction.state() == AccelerometerCorrection::ImuState::SelfCorrected)
+    if (correction.hasTemperature())
+    {
+        this->orientation_correction.correct(sample, correction.gyroOffset());
+    }
+}
+
+void MultiscanNode::logImuState(AccelerometerCorrection::ImuState state)
+{
+    if (state == AccelerometerCorrection::ImuState::SelfCorrected)
     {
         RCLCPP_WARN(
             this->get_logger(),
