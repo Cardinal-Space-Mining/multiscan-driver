@@ -279,6 +279,23 @@ TEST(AccelerometerCorrection, FollowsTheTemperatureAfterASelfCorrection)
     EXPECT_EQ(correction.state(), ImuState::SelfCorrected);
 }
 
+/* Noticed by the length only, because samples were missing when it happened. It
+ * was raw before, so it happened at about the temperature of now. */
+TEST(AccelerometerCorrection, RemembersTheTemperatureWithoutAJump)
+{
+    const auto constant = [](double) { return 25.; };
+    MadeUpSensor sensor;
+    AccelerometerCorrection correction{DEFAULT_CALIBRATION};
+    worstTiltDeg(sensor, correction, 20., 0., constant);
+    ASSERT_EQ(correction.basis(), Basis::Measured);
+    sensor.time_us += 5'000'000;
+    sensor.correctItself(25.);
+    worstTiltDeg(sensor, correction, 20., 0., constant);
+    ASSERT_EQ(correction.state(), ImuState::SelfCorrected);
+    const auto warmUp = [](double time_s) { return 25. + time_s * 0.05; };
+    EXPECT_LT(worstTiltDeg(sensor, correction, 500., 0., warmUp), 0.05);
+}
+
 TEST(AccelerometerCorrection, SensorRestartMeansRaw)
 {
     const auto constant = [](double) { return 40.; };

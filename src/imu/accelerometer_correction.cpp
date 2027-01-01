@@ -355,9 +355,7 @@ bool AccelerometerCorrection::watchState(const Rest& rest)
     if (this->imu_state == ImuState::Raw && length_agrees &&
         this->evidenceOfJump(rest) > JUMP_EVIDENCE)
     {
-        this->enterState(
-            ImuState::SelfCorrected,
-            this->state_basis != Basis::Assumed);
+        this->enterState(ImuState::SelfCorrected);
         return true;
     }
 
@@ -373,8 +371,7 @@ bool AccelerometerCorrection::watchState(const Rest& rest)
     {
         this->enterState(
             this->imu_state == ImuState::Raw ? ImuState::SelfCorrected
-                                             : ImuState::Raw,
-            false);
+                                             : ImuState::Raw);
         return true;
     }
     if (support > CONFIRM_EVIDENCE && this->state_basis == Basis::Assumed)
@@ -384,14 +381,16 @@ bool AccelerometerCorrection::watchState(const Rest& rest)
     return false;
 }
 
-void AccelerometerCorrection::enterState(ImuState state, bool seen_happening)
+void AccelerometerCorrection::enterState(ImuState state)
 {
+    // If it was only assumed to be raw, it may have happened long ago
+    const bool was_known = this->state_basis != Basis::Assumed;
     this->imu_state = state;
     this->state_basis = Basis::Measured;
     this->collected_evidence =
         state == ImuState::Raw ? SWITCH_EVIDENCE : -SWITCH_EVIDENCE;
     this->self_correction_temperature_c.reset();
-    if (state == ImuState::SelfCorrected && seen_happening)
+    if (state == ImuState::SelfCorrected && was_known)
     {
         this->self_correction_temperature_c = this->temperature_c;
     }

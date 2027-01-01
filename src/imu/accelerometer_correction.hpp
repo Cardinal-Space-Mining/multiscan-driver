@@ -192,7 +192,7 @@ protected:
     Eigen::Vector3d trueAcceleration(
         const Eigen::Vector3d& reading,
         ImuState state) const;
-    void enterState(ImuState state, bool seen_happening);
+    void enterState(ImuState state);
     void updateReference(const Eigen::Vector3d& acceleration);
 
 protected:
@@ -202,8 +202,8 @@ protected:
     // --- State ---------------------------------------------------------------
     ImuState imu_state{ImuState::Raw};
     Basis state_basis{Basis::Assumed};
-    /* When the IMU corrected itself, if that was seen: from then on only the
-     * change since that temperature is left. */
+    /* When the IMU corrected itself, if it was known to be raw before: from
+     * then on only the change since that temperature is left. */
     std::optional<double> self_correction_temperature_c;
     /* What the length has said so far: > 0 for Raw. Limited, so that it can
      * change its mind. */
