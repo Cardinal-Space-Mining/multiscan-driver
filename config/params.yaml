@@ -27,10 +27,38 @@
     imu:
       frame_id: ""              # "" = lidar_frame; else a static TF lidar_frame -> frame_id is published
       publish_tf: true          # with the IMU offset from the optical origin (-17, +23.5, -30) mm
+      # What header.stamp goes by, to be the moment of the orientation. The turn
+      # rate belongs 5 ms earlier (README, "Timestamps"). Not used with
+      # time.source receive.
+      # arrival: when the telegram arrived, smoothed, minus arrival_delay_ms.
+      #   Within 0.2 ms, as long as the network is even
+      # sensor:  the time the sensor writes into it, plus sensor_stamp_offset_ms.
+      #   Strays by 1 to 3 ms, but delays on the network don't matter
+      stamp_source: "arrival"
+      arrival_delay_ms: 10.5
+      sensor_stamp_offset_ms: -5.3
       # diagonal variances (x, y, z); 0 = unknown
       orientation_covariance: [0.0, 0.0, 0.0]
       angular_velocity_covariance: [0.0, 0.0, 0.0]
       linear_acceleration_covariance: [0.0, 0.0, 0.0]
+      # Takes the accelerometer's offset out of lidar_imu, both of the
+      # acceleration and of the orientation (README, "The IMU's accelerometer").
+      # Uncorrected it looks like 3 to 5 deg of tilt. Needs
+      # diagnostics.status_period > 0 for the temperature. Whatever reads
+      # lidar_imu must then not take an offset out itself.
+      accelerometer:
+        correct: false
+        # The calibration belongs to one sensor: with another serial number
+        # nothing is corrected. "" = any sensor
+        serial: "23170008"
+        # reading = scale * acceleration + offset + per_degree * d +
+        #   per_degree_squared * d^2, d = internal temperature - temperature_c;
+        #   m/s^2 and C, x y z of the sensor
+        temperature_c: 46.7
+        offset: [0.449, -0.159, -0.242]
+        per_degree: [-0.0155, 0.0022, 0.0068]
+        per_degree_squared: [-0.000109, -0.000041, -0.000056]
+        scale: [0.998, 1.0079, 1.0025]
 
     diagnostics:
       status_period: 2.0        # s between device state/temperature/contamination reads (0 = off)
@@ -53,8 +81,9 @@
       # a path, or the name of a model in models/ (installed with the driver)
       model_file: "artifact_full"           # range and intensity
       fallback_model_file: "artifact_xyz"   # range only; if model_file can't be loaded
-      mode: "drop"              # drop: remove flagged points | annotate: add field "artifact"
-                                #   (probability, -1 = not classified) and keep every point
+      mode: "mark"              # mark: keep every point and add field "artifact": how likely
+                                #   it is a ghost, negative if it is taken for one, for the
+                                #   readers to skip | drop: remove flagged points
       threshold: -1.0           # flag from this probability; < 0 = the model's own (0.3)
       early_exit: true          # needed on one core: without it a frame takes ~50 ms
 

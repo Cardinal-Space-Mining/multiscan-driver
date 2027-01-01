@@ -44,8 +44,8 @@ driver uses the local address of its connection to the sensor.
 
 | Topic | Type | |
 |---|---|---|
-| `lidar_scan` | `sensor_msgs/PointCloud2` | One revolution per message. Stamp: start of its first segment. |
-| `lidar_imu` | `sensor_msgs/Imu` | 100 Hz. Frame `imu.frame_id`, or `lidar_frame` if empty. |
+| `lidar_scan` | `sensor_msgs/PointCloud2` | One revolution per message. Stamp: its first beam (see [Timestamps](#timestamps)). |
+| `lidar_imu` | `sensor_msgs/Imu` | 100 Hz. Stamp: the moment of its orientation. Frame `imu.frame_id`, or `lidar_frame` if empty. |
 | `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | 1 Hz; see [Diagnostics](#diagnostics). |
 | `/tf_static` | | `lidar_frame` → `imu.frame_id`, only when `imu.frame_id` is set. |
 | `multiscan_driver/process_stats` | `csm_metrics/ProcessStats` | CPU and memory of the node. |
@@ -66,7 +66,7 @@ always packed in this order:
 | `index` | uint32 | beam index within the layer over the whole revolution |
 | `tl` `th` | uint32 | low and high halves of the point's time: µs, host clock |
 | `reflective` | float32 | 1 if the sensor flagged a reflector |
-| `artifact` | float32 | ghost filter probability, -1 = not classified; only with `ghost_filter.mode: annotate` (or listed in `output.point_fields`) |
+| `artifact` | float32 | ghost filter: the probability that the point is a ghost, **negative if it is taken for one**, 0 = not classified; only with `ghost_filter.mode: mark` (or listed in `output.point_fields`) |
 
 Clouds are dense, `height` 1. Beams without a return have range 0, and so do
 beams outside a narrowed output range when the sensor zero-fills them. The
@@ -95,7 +95,9 @@ default and units. In short:
   only compare the sensor's settings with these. Invalid values switch apply
   off.
 - **`time.source`:** see [Timestamps](#timestamps).
-- **`imu.*`:** frame, static TF, covariances.
+- **`imu.*`:** frame, static TF, what the stamps go by (see
+  [Timestamps](#timestamps)), covariances, and the correction of the
+  accelerometer (see [The IMU's accelerometer](#the-imus-accelerometer)).
 - **`diagnostics.status_period`:** how often the device state, temperature and
   contamination are read.
 
@@ -104,9 +106,20 @@ default and units. In short:
 `ghost_filter.*` runs a ghost point (artifact) classifier on every frame.
 The models were trained with [ghost-ml](https://github.com/S1ink/ghost-ml),
 a separate project (not part of the LANCE workspace) for labelling recorded
-bags and training on them. Using the filter doesn't need it. `mode: drop` removes the points
-it flags, so clouds get smaller; `mode: annotate` keeps all of them and adds
-the field `artifact` with each point's probability.
+bags and training on them. Using the filter doesn't need it. `ghost_filter.mode` says
+what happens to the points it flags:
+
+| Mode | Points | |
+|---|---|---|
+| `mark` (default) | all kept | adds the field `artifact` |
+| `drop` | flagged ones removed | clouds get smaller |
+
+With `mark`, bags keep everything the sensor saw. The field `artifact` holds
+both the filter's score and its verdict: its size is the probability that the
+point is a ghost, and it is negative if that reaches the threshold. So whoever
+reads the cloud has to skip the points with `artifact` below 0, and needs no
+threshold: it is applied here. cardinal-perception and net-adapter do. To try
+another threshold on a recording, compare it with the absolute value.
 
 Turning it on needs no other settings: the driver ships two models in
 `models/` and installs them. `model_file` and `fallback_model_file` take
@@ -134,7 +147,7 @@ once. Without early exit a frame takes ~50 ms on one core.
 If the filter falls more than two frames behind, frames are published
 unfiltered until it catches up (counted in `/diagnostics`). The model file
 must be for this sensor (14 layers, 360 columns, 20 Hz); the high-resolution
-layers are not part of its grid and their points are never dropped. With
+layers are not part of its grid and their points are never flagged. With
 `sensor.interlaced` the filter doesn't run.
 
 The classifier is `include/multiscan_driver/artifact_filter/` (header only,
@@ -149,11 +162,69 @@ checks it against the whole-frame result. Use it to judge a new machine.
 
 ## Timestamps
 
+### What each stamp means
+
+![When beams, turn rate, acceleration and orientation happen, against the published stamps](docs/timestamps.svg)
+
+| Published | Happened |
+|---|---|
+| `lidar_scan` stamp | first beam of the sweep. The last one is 50 ms later, and the scan is published about 53 ms after its stamp (58 with the ghost filter) |
+| `tl`, `th` of a point | its own beam |
+| `lidar_imu` stamp | the moment of `orientation`, within about 0.3 ms |
+| `angular_velocity` | the mean over the 9.9 ms before the stamp, so its middle is 5 ms before it |
+| `linear_acceleration` | about 2 ms before the stamp, ± 4 ms |
+
+**The driver works out the IMU's stamps from when its messages arrive,** not
+from the time the sensor writes into them. A message arrives
+`imu.arrival_delay_ms`, 10.5 ms, after the moment of its orientation. It has
+only one stamp, so that goes to the orientation. The other two are left to
+whoever needs them more exactly:
+
+- **How far did it turn between two times?** Interpolate the orientation at
+  those times. Nothing has to be compensated. cardinal_perception does this.
+- **Adding up the turn rate:** let each value count for the whole time from the
+  stamp before to its own. That agrees with the orientation within 0.3 ms.
+- **The turn rate as the value at one moment:** take that moment as the stamp
+  minus half the time since the message before, about 5 ms. At its own stamp
+  it would look 5 ms late.
+- **The acceleration** is only good for gravity, averaged over a second or so.
+  There the time doesn't matter.
+- **A scan arrives before the IMU samples of its end.** A sample is published
+  10.5 ms after its stamp, so when a scan comes out, the last 8 to 18 ms of
+  its sweep have none yet. Carry the turning on, or wait for the next samples.
+
+**Why not the sensor's own stamps?** The IMU samples on an even beat, and its
+messages arrive on one, to 0.1 ms. But the times written into them stray from
+that beat by 1 to 3 ms (one standard deviation) over tens of seconds, on top of
+being 5 ms late.
+
+**If the network isn't even,** set `imu.stamp_source: sensor`. Then the stamps
+are the sensor's plus `imu.sensor_stamp_offset_ms`, -5.3 ms, the mean of seven
+runs. They stray as above, but delays on the way don't matter. By arrival,
+single late messages do no harm, but if most of them are late for longer than
+a quarter of a second, the stamps are late by as much.
+
+- **Single messages come late,** by up to 8 ms. So the arrival is smoothed over
+  the last quarter of a second (`src/imu/imu_timing.hpp`).
+- **The network should hardly matter:** scans are timed by the arrival of their
+  telegrams too, so what the way adds to both cancels out. Only two USB network
+  adapters were compared.
+- **How it was measured:** by turning the sensor on a chair, in three runs with
+  a power cycle before each, the last on another adapter. Timed like this, the
+  orientation was 0.02, 0.05 and 0.15 ms late, and within 0.2 ms all the time.
+  By the sensor's stamps it was 5.6, 5.0 and 5.0 ms late, and between 3.5 and
+  8.9. That is one sensor with firmware 2.3 (csm-dev,
+  `notebook/2026-12-lidar-imu`, which also has the script).
+- **Recordings made before the driver did this** have stamps about 5 ms later,
+  and straying.
+
+### The sensor's clock
+
 The sensor's clock counts from power-up and drifts by a few ppm against the
 host. Every scan telegram carries its send time, and the kernel stamps when it
 arrived. `time.source: estimated` (the default) fits the host − sensor offset
-and drift to the lower edge of those pairs (`src/time_sync.hpp`) and maps all
-sensor times through it. The stamps then keep the sensor's exact spacing:
+and drift to the lower edge of those pairs (`src/time_sync.hpp`) and maps the
+scans' times through it. The stamps then keep the sensor's exact spacing:
 scans come 50.000 ms apart with ~10 µs spread, where receive times spread
 ~120 µs. A sensor reboot or clock step is detected and the fit restarts.
 
@@ -162,7 +233,8 @@ long before sending the sensor stamps a telegram. It couldn't be measured
 without a synchronised sensor clock, but on a direct link it should be well
 under a millisecond.
 
-`time.source: receive` uses each telegram's arrival time (jittery).
+`time.source: receive` uses each telegram's arrival time (jittery). An IMU
+message is then stamped on arrival, whatever `imu.stamp_source` says.
 `time.source: sensor` uses the sensor clock as is, which only makes sense if
 the sensor is synchronised. On firmware 2.3:
 
@@ -174,10 +246,76 @@ the sensor is synchronised. On firmware 2.3:
 
 Keep `sensor.time_sync.mode: off` with `time.source: estimated`.
 
+## The IMU's accelerometer
+
+The team's multiScan136 (serial 23170008) reads up to 0.95 m/s² on top of the
+true acceleration, which looks like 3 to 5° of tilt. Two things make it more
+than a constant to subtract:
+
+- **It depends on the temperature inside the sensor,** by about 0.1° of tilt
+  per °C, the same way when it warms up and when it cools.
+- **The IMU sometimes corrects itself.** After it was tilted a few times, with
+  rests in between, it takes out the offset of that moment in one step. After
+  that its error still changes with the temperature. Switching the sensor off
+  undoes it. Nothing it sends says that this has happened, and subtracting the
+  offset again would tilt everything the other way.
+
+`imu.accelerometer.correct: true` takes the offset out of `lidar_imu`, of the
+acceleration and of the orientation, by the sensor's temperature. It watches for
+the self-correction
+(`src/imu/accelerometer_correction.hpp` says how). On the bench it noticed all
+seven recorded ones within 4 s of lying still. If one happened while the robot moves, it
+is noticed when the robot next stands still. If the driver starts later than
+the sensor, it takes about 2 s at rest to tell. If the sensor stands so that
+both states read nearly the same length, it stays "assumed" in `/diagnostics`
+until that changes. **To be sure of the state, switch the sensor on with the
+driver already running,** or start the driver within a minute.
+
+- **Off by default.** Before turning it on, set any offset that the reader of
+  `lidar_imu` takes out itself (cardinal_perception's `imu.accel_offset`) to
+  zero.
+- **It is for one sensor.** With another serial number nothing is corrected.
+- The IMU sits (-17, +23.5, -30) mm from the optical origin. While the sensor
+  turns, that adds a little acceleration (0.1 m/s² at 90°/s), which isn't taken
+  out. The correction only judges the state at rest.
+
+### The orientation
+
+The sensor works its orientation out from the uncorrected accelerometer, so its
+roll and pitch are off by the same 3 to 5°. But not steadily: at rest it stops
+up to 1° short of its own accelerometer, and while it turns slowly it is pulled
+there by some °/s, which looks like turning. So the driver doesn't turn it by a
+fixed angle. It follows up by itself, with the gyro and the corrected
+acceleration, and levels the sensor's orientation by that
+(`src/imu/orientation_correction.hpp`). The heading stays the sensor's.
+
+| Tilt off by | Sensor | Levelled |
+|---|---:|---:|
+| on the bench, at rest | 0.1 to 4.9° | 0.02 to 0.3° |
+| on the bench, just after a tilt, usually / at worst | 1.6 to 3.5° / 5.7° | 0.2 to 2.0° / 4.4° |
+| on LANCE-2 at KSC, at rest | 2.8 and 3.4° | 0.03° |
+| on LANCE-2, just after driving, usually / at worst | 2.5 and 3.3° / 4.4° | 0.4° / 3.3° |
+
+These are medians of recordings, against the corrected acceleration. The worst
+one on the robot followed a blow that turned the sensor at 239°/s, the one on the
+bench a self-correction that wasn't noticed yet. The turning that the gyro
+didn't see fell from 0.5 to 8°/s to 0.2 to 0.3 on the bench. On the robot it
+stayed at 0.4°/s: there the shaking drowns the sensor's pulling.
+
+After a self-correction it takes some seconds until it is level again. The
+orientation then changes smoothly, without a jump.
+
+### The calibration
+
+The calibration and its data are in csm-dev,
+`notebook/2026-12-lidar-imu`. It was measured from 23 to 51 °C; beyond that
+the curve is carried on. A second measurement of all six sides at 25 °C differs
+from it by 0.07 m/s² in x, 0.35° of tilt on LANCE-2.
+
 ## Diagnostics
 
-`/diagnostics` carries six statuses, prefixed `multiscan_driver:`, and a
-seventh, Ghost filter, when it is enabled:
+`/diagnostics` carries six statuses, prefixed `multiscan_driver:`, and
+Accelerometer and Ghost filter when those are enabled:
 
 | Status | Contents |
 |---|---|
@@ -185,8 +323,9 @@ seventh, Ghost filter, when it is enabled:
 | Sensor | device state (`DevSta`: WARN unless normal, ERROR for recoverable or fatal error), internal temperature |
 | Contamination | warning / error of the optics cover monitoring, state of each 30° sector |
 | Stream | frames/s, IMU samples/s, lost telegrams, partial, discarded and missed frames, decode errors |
-| Time | source, host − sensor offset, drift, clock restarts |
+| Time | source, host − sensor offset, drift, IMU arrival delay, clock restarts |
 | Configuration | settings verified, and each setting that wasn't applied or reads back differently |
+| Accelerometer | whether the IMU corrected itself and how that is known, offset taken out; ERROR if it can't be corrected |
 | Ghost filter | points flagged per frame, delay added and work per frame, frames left unfiltered |
 
 Contamination is only evaluated when `sensor.contamination.strategy` isn't
@@ -210,6 +349,9 @@ Contamination is only evaluated when `sensor.contamination.strategy` isn't
 src/compact/        Compact format decoder and the published point layout
 src/frame_assembler segments -> frames by frame number; time offset applied here
 src/ghost/          ghost point filter: per-segment filtering, its worker thread
+src/imu/            the accelerometer's offset: calibration, noticing self-corrections;
+                    levelling the orientation (orientation_correction);
+                    when IMU samples were measured (imu_timing)
 src/net/            batched UDP receive (recvmmsg on Linux, a recvmsg loop on macOS;
                     kernel receive timestamps)
 src/sopas/          CoLa A client, start/stop/status sequence, sensor settings
@@ -241,6 +383,15 @@ sensor. CI runs the same on Jazzy and Lyrical (`.github/`).
   exactly the probabilities of the whole frame classified at once, on the
   captures, with 30-tree cuts of the models (`test/data/ghost_*`), and that
   the default models in `models/` load and fit the sensor.
+- `test_accelerometer_correction` runs the correction on recordings of the
+  IMU (`test/data/imu_*`) and on a made-up one that warms up.
+- `test_orientation_correction` checks the levelled orientation on recordings
+  from the bench and the robot, and on made-up samples whose true one is known.
+- `test_imu_timing` checks the IMU's stamps on made-up telegrams, whose own
+  stamps stray and which come late, and on the captures.
+- `replay_accelerometer RECORDING.csv.gz` (not a test) prints when the
+  correction thinks the IMU corrected itself. The format is in
+  `test/support/imu_recording.hpp`.
 - `bench_decoder` (not a test) times decoding on the captures. A full
   revolution takes ~0.1 ms with the default layers.
 

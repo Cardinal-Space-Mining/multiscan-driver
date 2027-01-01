@@ -195,6 +195,7 @@ void MultiscanNode::streamUntilError()
     Clock::time_point last_status_poll = last_data_time - std::chrono::hours(1);
 
     this->assembler->reset();
+    this->imu_timing.reset();
     if (this->ghost_filter)
     {
         this->ghost_filter->reset();
@@ -333,7 +334,44 @@ void MultiscanNode::handleImu(
             compact::toString(error));
         return;
     }
+    this->correctImu(sample);
     this->publishImu(sample, receive_time_ns);
+}
+
+void MultiscanNode::correctImu(compact::ImuSample& sample)
+{
+    if (!this->accelerometer_correction || !this->is_calibrated_sensor)
+    {
+        return;
+    }
+    AccelerometerCorrection& correction = *this->accelerometer_correction;
+    if (correction.correct(sample))
+    {
+        this->logImuState(correction.state());
+    }
+    if (correction.hasTemperature())
+    {
+        this->orientation_correction.correct(sample, correction.gyroOffset());
+    }
+}
+
+void MultiscanNode::logImuState(AccelerometerCorrection::ImuState state)
+{
+    if (state == AccelerometerCorrection::ImuState::SelfCorrected)
+    {
+        RCLCPP_WARN(
+            this->get_logger(),
+            "%sThe IMU has corrected its accelerometer by itself. From now on "
+            "only the change with the temperature is taken out, until the "
+            "sensor restarts.",
+            LOG_PREFIX);
+        return;
+    }
+    RCLCPP_WARN(
+        this->get_logger(),
+        "%sThe IMU has not corrected its accelerometer after all: taking its "
+        "offset out again.",
+        LOG_PREFIX);
 }
 
 /* Assembled frames go to the ghost filter, which publishes them, or are
@@ -426,6 +464,7 @@ bool MultiscanNode::connectAndStart()
         this->config.apply_sensor_settings,
         report);
     this->recordStartReport(report, stream_host, started);
+    this->checkCalibratedSensor(report.device.serial);
     return started;
 }
 
@@ -510,6 +549,22 @@ void MultiscanNode::recordStartReport(
         report.problems());
 }
 
+void MultiscanNode::checkCalibratedSensor(const std::string& serial)
+{
+    const std::string& calibrated = this->config.imu.calibrated_serial;
+    this->is_calibrated_sensor = calibrated.empty() || serial == calibrated;
+    if (this->accelerometer_correction && !this->is_calibrated_sensor)
+    {
+        RCLCPP_ERROR(
+            this->get_logger(),
+            "%sThe accelerometer isn't corrected: the calibration belongs to "
+            "sensor %s, this is %s.",
+            LOG_PREFIX,
+            calibrated.c_str(),
+            serial.c_str());
+    }
+}
+
 void MultiscanNode::stopStreaming()
 {
     if (this->sopas_client.connected())
@@ -578,6 +633,10 @@ bool MultiscanNode::pollSensorStatus()
     this->logStatusChanges(status);
     this->last_sensor_status = status;
     this->has_last_sensor_status = true;
+    if (this->accelerometer_correction && status.has_temperature)
+    {
+        this->accelerometer_correction->setTemperature(status.temperature_c);
+    }
 
     std::lock_guard lock{this->diagnostics_mutex};
     this->diagnostics.has_status = true;
@@ -706,6 +765,17 @@ void MultiscanNode::updateDiagnosticsSnapshot(bool streaming)
     state.clock_offset_ns = this->clock_estimator.offsetNs(now_ns);
     state.clock_drift = this->clock_estimator.drift();
     state.clock = this->clock_estimator.stats();
+    if (this->accelerometer_correction)
+    {
+        const AccelerometerCorrection& correction =
+            *this->accelerometer_correction;
+        state.accelerometer = {
+            .is_calibrated_sensor = this->is_calibrated_sensor,
+            .has_temperature = correction.hasTemperature(),
+            .imu_state = correction.state(),
+            .basis = correction.basis(),
+            .offset = correction.offset()};
+    }
 }
 
 }  // namespace multiscan

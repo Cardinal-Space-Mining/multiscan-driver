@@ -38,11 +38,12 @@
 *******************************************************************************/
 
 /*  What the driver reports on /diagnostics: one status per topic
- *  (connection, sensor, contamination, stream, time, ghost filter,
- *  configuration), built once a second from a snapshot of the driver state.
+ *  (connection, sensor, contamination, stream, time, accelerometer, ghost
+ *  filter, configuration), built once a second from a snapshot of the driver state.
  */
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -52,6 +53,7 @@
 
 #include "frame_assembler.hpp"
 #include "ghost/ghost_filter_worker.hpp"
+#include "imu/accelerometer_correction.hpp"
 #include "node/driver_config.hpp"
 #include "sopas/sensor_session.hpp"
 #include "time_sync.hpp"
@@ -70,11 +72,22 @@ public:
         bool running{false};
         std::string error;  // why it isn't running
         std::string model;  // description, e.g. "full (<path>)"
-        GhostFilter::Mode mode{GhostFilter::Mode::Drop};
+        GhostFilter::Mode mode{GhostFilter::Mode::Mark};
         double threshold{0.};
         bool early_exit_active{false};
         bool model_has_checkpoints{false};
         GhostFilterWorker::Stats stats;
+    };
+
+    struct AccelerometerState
+    {
+        bool is_calibrated_sensor{false};
+        bool has_temperature{false};
+        AccelerometerCorrection::ImuState imu_state{
+            AccelerometerCorrection::ImuState::Raw};
+        AccelerometerCorrection::Basis basis{
+            AccelerometerCorrection::Basis::Assumed};
+        Eigen::Vector3d offset{0., 0., 0.};  // being taken out, m/s^2
     };
 
 public:
@@ -108,6 +121,7 @@ public:
     double clock_drift{0.};
     ClockEstimator::Stats clock;
 
+    AccelerometerState accelerometer;
     GhostFilterState ghost_filter;
 };
 
@@ -143,6 +157,7 @@ protected:
     DiagnosticStatusMsg contaminationStatus(const Period& period) const;
     DiagnosticStatusMsg streamStatus(const Period& period) const;
     DiagnosticStatusMsg timeStatus(const Period& period) const;
+    DiagnosticStatusMsg accelerometerStatus(const Period& period) const;
     DiagnosticStatusMsg ghostFilterStatus(const Period& period) const;
     DiagnosticStatusMsg configurationStatus(const Period& period) const;
 

@@ -75,13 +75,13 @@ class GhostFilter
 public:
     enum class Mode
     {
-        Drop,      // remove flagged points from the frame
-        Annotate,  // write every point's probability to the artifact field
+        Mark,  // keep every point, and fill in the artifact field
+        Drop,  // remove flagged points from the frame
     };
 
     struct Config
     {
-        Mode mode{Mode::Drop};
+        Mode mode{Mode::Mark};
         /* Probability from which a point is an artifact; < 0: the model's. */
         double threshold{-1.};
         /* Stop evaluating trees for clearly clean returns (see
@@ -115,7 +115,7 @@ public:
         bool skip = false);
 
     /* Applies the result to a frame the assembler emitted. `layout` is the
-     * frame's; Mode::Annotate needs its artifact field. */
+     * frame's; Mode::Mark needs its artifact field. */
     Result finishFrame(FrameAssembler::Frame& frame, const PointLayout& layout);
 
     /* Forget the earlier scans; the frame in progress is left unfiltered. */
@@ -167,7 +167,7 @@ protected:
     bool runsFitFrame(
         const FrameState& state,
         const FrameAssembler::Frame& frame) const;
-    void annotate(
+    void mark(
         const FrameState& state,
         FrameAssembler::Frame& frame,
         const PointLayout& layout,

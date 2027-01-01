@@ -40,6 +40,7 @@
 #include "node/driver_config.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include <csm_utils/ros_utils.hpp>
@@ -52,6 +53,8 @@ namespace
 {
 
 constexpr const char* LOG_PREFIX = "[MULTISCAN DRIVER]: ";
+/* A larger one is a mistake in the unit. */
+constexpr double MAX_IMU_STAMP_SHIFT_MS = 100.;
 
 /* Declares and reads parameters, collecting what is wrong with them. */
 class ParameterReader
@@ -187,17 +190,94 @@ void readOutput(ParameterReader& reader, DriverConfig::Output& out)
         reader.flag("output.publish_partial_frames", true);
 }
 
+void readVector(
+    ParameterReader& reader,
+    const std::string& name,
+    const Eigen::Vector3d& default_value,
+    Eigen::Vector3d& out)
+{
+    const std::vector<double> values =
+        reader.list<double>(name, {default_value.begin(), default_value.end()});
+    std::copy(values.begin(), values.end(), out.begin());
+}
+
+ImuStampSource readImuStampSource(ParameterReader& reader)
+{
+    return reader.choice<ImuStampSource>(
+        "imu.stamp_source",
+        "arrival",
+        [](const std::string& value) -> std::optional<ImuStampSource>
+        {
+            for (const ImuStampSource source :
+                 {ImuStampSource::Arrival, ImuStampSource::Sensor})
+            {
+                if (value == imuStampSourceName(source))
+                {
+                    return source;
+                }
+            }
+            return std::nullopt;
+        },
+        "arrival or sensor");
+}
+
+void readAccelerometer(ParameterReader& reader, DriverConfig::Imu& out)
+{
+    out.correct_accelerometer = reader.flag("imu.accelerometer.correct", false);
+    out.calibrated_serial =
+        reader.text("imu.accelerometer.serial", DEFAULT_CALIBRATED_SERIAL);
+    out.calibration.temperature_c = reader.real(
+        "imu.accelerometer.temperature_c",
+        DEFAULT_CALIBRATION.temperature_c);
+
+#define READ_CALIBRATION(name)      \
+    readVector(                     \
+        reader,                     \
+        "imu.accelerometer." #name, \
+        DEFAULT_CALIBRATION.name,   \
+        out.calibration.name)
+
+    READ_CALIBRATION(offset);
+    READ_CALIBRATION(per_degree);
+    READ_CALIBRATION(per_degree_squared);
+    READ_CALIBRATION(scale);
+
+#undef READ_CALIBRATION
+
+    for (double& scale : out.calibration.scale)
+    {
+        if (!(scale > 0.5 && scale < 2.))
+        {
+            reader.report("imu.accelerometer.scale must be close to 1");
+            out.calibration.scale = DEFAULT_CALIBRATION.scale;
+            break;
+        }
+    }
+}
+
 void readImu(ParameterReader& reader, DriverConfig::Imu& out)
 {
     out.frame_id = reader.text("imu.frame_id", "");
     out.publish_tf = reader.flag("imu.publish_tf", true);
-    const auto covariance =
-        [&reader](const std::string& name, std::array<double, 3>& variances)
+    out.stamp_source = readImuStampSource(reader);
+    out.arrival_delay_ms =
+        reader.real("imu.arrival_delay_ms", IMU_ARRIVAL_DELAY_MS);
+    if (!(out.arrival_delay_ms >= 0. &&
+          out.arrival_delay_ms <= MAX_IMU_STAMP_SHIFT_MS))
     {
-        const std::vector<double> values =
-            reader.list<double>(name, {0., 0., 0.});
-        std::copy(values.begin(), values.end(), variances.begin());
-    };
+        reader.report("imu.arrival_delay_ms must be within 0 to 100");
+        out.arrival_delay_ms = IMU_ARRIVAL_DELAY_MS;
+    }
+    out.sensor_stamp_offset_ms =
+        reader.real("imu.sensor_stamp_offset_ms", IMU_SENSOR_STAMP_OFFSET_MS);
+    if (!(std::abs(out.sensor_stamp_offset_ms) <= MAX_IMU_STAMP_SHIFT_MS))
+    {
+        reader.report("imu.sensor_stamp_offset_ms must be within -100 to 100");
+        out.sensor_stamp_offset_ms = IMU_SENSOR_STAMP_OFFSET_MS;
+    }
+    const auto covariance =
+        [&reader](const std::string& name, Eigen::Vector3d& variances)
+    { readVector(reader, name, Eigen::Vector3d::Zero(), variances); };
     covariance("imu.orientation_covariance", out.orientation_covariance);
     covariance(
         "imu.angular_velocity_covariance",
@@ -205,6 +285,7 @@ void readImu(ParameterReader& reader, DriverConfig::Imu& out)
     covariance(
         "imu.linear_acceleration_covariance",
         out.linear_acceleration_covariance);
+    readAccelerometer(reader, out);
 }
 
 void readGhostFilter(
@@ -217,20 +298,20 @@ void readGhostFilter(
         reader.text("ghost_filter.fallback_model_file", "artifact_xyz");
     out.mode = reader.choice<GhostFilter::Mode>(
         "ghost_filter.mode",
-        "drop",
+        "mark",
         [](const std::string& value) -> std::optional<GhostFilter::Mode>
         {
-            if (value == "drop")
+            for (const GhostFilter::Mode mode :
+                 {GhostFilter::Mode::Mark, GhostFilter::Mode::Drop})
             {
-                return GhostFilter::Mode::Drop;
-            }
-            if (value == "annotate")
-            {
-                return GhostFilter::Mode::Annotate;
+                if (value == ghostFilterModeName(mode))
+                {
+                    return mode;
+                }
             }
             return std::nullopt;
         },
-        "drop or annotate");
+        "mark or drop");
     out.threshold = reader.real("ghost_filter.threshold", -1.);
     out.early_exit = reader.flag("ghost_filter.early_exit", true);
 }
@@ -386,6 +467,18 @@ void readSensorSettings(rclcpp::Node& node, DriverConfig& config)
 
 
 
+const char* ghostFilterModeName(GhostFilter::Mode mode)
+{
+    switch (mode)
+    {
+        case GhostFilter::Mode::Mark:
+            return "mark";
+        case GhostFilter::Mode::Drop:
+            return "drop";
+    }
+    return "?";
+}
+
 const char* timeSourceName(TimeSource source)
 {
     switch (source)
@@ -396,6 +489,18 @@ const char* timeSourceName(TimeSource source)
             return "sensor";
         case TimeSource::Receive:
             return "receive";
+    }
+    return "?";
+}
+
+const char* imuStampSourceName(ImuStampSource source)
+{
+    switch (source)
+    {
+        case ImuStampSource::Arrival:
+            return "arrival";
+        case ImuStampSource::Sensor:
+            return "sensor";
     }
     return "?";
 }
@@ -421,13 +526,11 @@ DriverConfig loadDriverConfig(rclcpp::Node& node)
 
     readSensorSettings(node, config);
 
-    // annotating needs somewhere to put the probabilities
-    std::vector<std::string>& fields = config.output.point_fields;
+    // marking needs somewhere to put the marks; naming a field twice does no harm
     if (config.ghost_filter.enabled &&
-        config.ghost_filter.mode == GhostFilter::Mode::Annotate &&
-        std::find(fields.begin(), fields.end(), "artifact") == fields.end())
+        config.ghost_filter.mode == GhostFilter::Mode::Mark)
     {
-        fields.push_back("artifact");
+        config.output.point_fields.push_back("artifact");
     }
     if (config.time_source == TimeSource::Sensor &&
         config.sensor.time_sync.mode == sopas::TimeSyncMode::Off)

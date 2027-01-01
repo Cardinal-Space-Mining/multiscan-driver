@@ -42,14 +42,17 @@
  */
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include <Eigen/Core>
+
 #include <rclcpp/rclcpp.hpp>
 
 #include "ghost/ghost_filter.hpp"
+#include "imu/accelerometer_correction.hpp"
+#include "imu/imu_timing.hpp"
 #include "sopas/sensor_settings.hpp"
 
 
@@ -64,6 +67,17 @@ enum class TimeSource
 };
 
 const char* timeSourceName(TimeSource source);
+/* As in the parameter ghost_filter.mode. */
+const char* ghostFilterModeName(GhostFilter::Mode mode);
+
+/* What the stamps of the IMU samples go by, unless TimeSource is Receive. */
+enum class ImuStampSource
+{
+    Arrival,  // when their telegrams arrive (ImuTiming)
+    Sensor,   // the time in the telegram, which strays by some ms
+};
+
+const char* imuStampSourceName(ImuStampSource source);
 
 
 struct DriverConfig
@@ -99,9 +113,21 @@ public:
     {
         std::string frame_id;  // "": the lidar frame
         bool publish_tf{true};
-        std::array<double, 3> orientation_covariance{};
-        std::array<double, 3> angular_velocity_covariance{};
-        std::array<double, 3> linear_acceleration_covariance{};
+        ImuStampSource stamp_source{ImuStampSource::Arrival};
+        /* How long after the moment of its orientation a sample arrives, for
+         * ImuStampSource::Arrival (imu_timing.hpp). */
+        double arrival_delay_ms{IMU_ARRIVAL_DELAY_MS};
+        /* Added to the time in the telegram, for ImuStampSource::Sensor. */
+        double sensor_stamp_offset_ms{IMU_SENSOR_STAMP_OFFSET_MS};
+        Eigen::Vector3d orientation_covariance{0., 0., 0.};
+        Eigen::Vector3d angular_velocity_covariance{0., 0., 0.};
+        Eigen::Vector3d linear_acceleration_covariance{0., 0., 0.};
+        /* Take the accelerometer's offset out, of the orientation too
+         * (AccelerometerCorrection, OrientationCorrection). */
+        bool correct_accelerometer{false};
+        /* The sensor the calibration belongs to; "": any. */
+        std::string calibrated_serial;
+        AccelerometerCalibration calibration;
     };
 
     struct GhostFilterSettings
@@ -110,7 +136,7 @@ public:
         /* A path, or the name of a model the driver installs (models/). */
         std::string model_file;
         std::string fallback_model_file;  // used if model_file fails
-        GhostFilter::Mode mode{GhostFilter::Mode::Drop};
+        GhostFilter::Mode mode{GhostFilter::Mode::Mark};
         double threshold{-1.};  // < 0: the model's
         bool early_exit{true};
     };

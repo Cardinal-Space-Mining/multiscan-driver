@@ -242,8 +242,7 @@ int main(int argc, char** argv)
         error);
     GhostFilter filter(
         artifact_filter::Model::load(options.model),
-        {.mode = GhostFilter::Mode::Annotate,
-         .early_exit = options.early_exit});
+        {.mode = GhostFilter::Mode::Mark, .early_exit = options.early_exit});
     WholeFrameReference reference(options.model, options.early_exit);
     const artifact_filter::Model& model = filter.model();
     std::printf(

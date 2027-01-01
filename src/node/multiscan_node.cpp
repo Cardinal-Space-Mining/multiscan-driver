@@ -40,6 +40,7 @@
 #include "node/multiscan_node.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 
 #include <ament_index_cpp/get_package_share_path.hpp>
@@ -95,9 +96,11 @@ std::string resolveModelPath(const std::string& value)
 
 MultiscanNode::MultiscanNode(bool autostart) :
     Node("multiscan_driver"),
-    config{loadDriverConfig(*this)}
+    config{loadDriverConfig(*this)},
+    imu_timing{this->config.imu.arrival_delay_ms}
 {
     this->createPipeline();
+    this->createAccelerometerCorrection();
     this->startGhostFilter();
     this->createPublishers();
     if (autostart)
@@ -164,6 +167,24 @@ void MultiscanNode::createPipeline()
                 this->config.output.publish_partial_frames},
         [this](const compact::ScanInfo& info, uint64_t receive_time_ns)
         { return this->clockOffset(info.transmit_time_us, receive_time_ns); });
+}
+
+void MultiscanNode::createAccelerometerCorrection()
+{
+    if (!this->config.imu.correct_accelerometer)
+    {
+        return;
+    }
+    this->accelerometer_correction =
+        std::make_unique<AccelerometerCorrection>(this->config.imu.calibration);
+    if (this->config.status_period_s <= 0.)
+    {
+        RCLCPP_ERROR(
+            this->get_logger(),
+            "%sThe accelerometer can't be corrected: it needs the sensor's "
+            "temperature, and diagnostics.status_period is 0.",
+            LOG_PREFIX);
+    }
 }
 
 void MultiscanNode::createPublishers()
@@ -253,21 +274,18 @@ void MultiscanNode::startGhostFilter()
     }
 
     const artifact_filter::Model& model = filter->model();
-    const bool dropping = settings.mode == GhostFilter::Mode::Drop;
     RCLCPP_INFO(
         this->get_logger(),
-        "%sGhost filter: %s model (%s, %zu trees, trained %s) from %s; %s "
-        "points from probability %.2f%s.",
+        "%sGhost filter: %s model (%s, %zu trees, trained %s) from %s; mode "
+        "'%s', points are ghosts from probability %.2f.",
         LOG_PREFIX,
         model.variant.c_str(),
         model.use_intensity ? "range and intensity" : "range only",
         model.tree_roots.size(),
         model.trained.c_str(),
         model_path.c_str(),
-        dropping ? "dropping" : "annotating",
-        filter->threshold(),
-        dropping ? ""
-                 : " (field 'artifact': probability, -1 = not classified)");
+        ghostFilterModeName(settings.mode),
+        filter->threshold());
     if (!filter->earlyExitActive())
     {
         RCLCPP_WARN(
@@ -380,24 +398,10 @@ void MultiscanNode::publishImu(
     const compact::ImuSample& sample,
     uint64_t receive_time_ns)
 {
-    // IMU telegrams carry no transmit time, only the sample time: they use
-    // the offset estimated from the scan telegrams
-    uint64_t stamp_ns = receive_time_ns;
-    if (this->config.time_source == TimeSource::Sensor)
-    {
-        stamp_ns = sample.time_us * 1000;
-    }
-    else if (
-        this->config.time_source == TimeSource::Estimated &&
-        this->clock_estimator.valid())
-    {
-        stamp_ns =
-            this->clock_estimator.toHostNs(sample.time_us, receive_time_ns);
-    }
-
     const DriverConfig::Imu& imu = this->config.imu;
     auto message = std::make_unique<ImuMsg>();
-    message->header.stamp = toStamp(stamp_ns);
+    message->header.stamp =
+        toStamp(this->imuStampNs(sample.time_us, receive_time_ns));
     message->header.frame_id = imu.frame_id;
     for (int axis = 0; axis < 3; axis++)
     {
@@ -421,6 +425,51 @@ void MultiscanNode::publishImu(
     message->orientation.z = sample.orientation[3];
     this->imu_publisher->publish(std::move(message));
     this->imu_samples_published++;
+}
+
+uint64_t MultiscanNode::imuStampNs(
+    uint64_t sample_time_us,
+    uint64_t receive_time_ns)
+{
+    const TimeSource source = this->config.time_source;
+    if (source == TimeSource::Receive)
+    {
+        return receive_time_ns;
+    }
+
+    // --- By the time in the telegram ---
+    if (this->config.imu.stamp_source == ImuStampSource::Sensor)
+    {
+        const int64_t offset_ns =
+            std::llround(this->config.imu.sensor_stamp_offset_ms * 1e6);
+        if (source == TimeSource::Sensor)
+        {
+            return sample_time_us * 1000 + offset_ns;
+        }
+        if (!this->clock_estimator.valid())
+        {
+            return receive_time_ns;  // until the first scan telegram
+        }
+        // IMU telegrams carry no transmit time, only the sample time: they
+        // use the offset estimated from the scan telegrams
+        return this->clock_estimator.toHostNs(sample_time_us, receive_time_ns) +
+               offset_ns;
+    }
+
+    // --- By the arrival ---
+    const uint64_t moment_ns =
+        this->imu_timing.momentNs(sample_time_us, receive_time_ns);
+    if (source != TimeSource::Sensor)
+    {
+        return moment_ns;
+    }
+    if (!this->clock_estimator.valid())
+    {
+        return sample_time_us * 1000;  // until the first scan telegram
+    }
+    return static_cast<uint64_t>(
+        static_cast<int64_t>(moment_ns) -
+        this->clock_estimator.offsetNs(receive_time_ns));
 }
 
 void MultiscanNode::publishDiagnostics()

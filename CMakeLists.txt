@@ -11,6 +11,7 @@ find_package(diagnostic_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(csm_metrics REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(Eigen3 REQUIRED)
 find_package(ZLIB REQUIRED)
 
 standard_compile_options()
@@ -23,6 +24,9 @@ add_library(multiscan_core STATIC
     "src/frame_assembler.cpp"
     "src/ghost/ghost_filter.cpp"
     "src/ghost/ghost_filter_worker.cpp"
+    "src/imu/accelerometer_correction.cpp"
+    "src/imu/imu_timing.cpp"
+    "src/imu/orientation_correction.cpp"
     "src/net/udp_receiver.cpp"
     "src/sopas/cola_client.cpp"
     "src/sopas/sensor_session.cpp"
@@ -32,6 +36,7 @@ target_include_directories(multiscan_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/include" )
 target_link_libraries(multiscan_core PUBLIC
+    Eigen3::Eigen
     ZLIB::ZLIB )
 
 # --- Executables --------------------------------------------------------------
@@ -90,6 +95,22 @@ if(BUILD_TESTING)
 
     ament_add_gtest(test_ghost_filter "test/test_ghost_filter.cpp")
     target_link_libraries(test_ghost_filter multiscan_test_support)
+
+    ament_add_gtest(test_accelerometer_correction
+        "test/test_accelerometer_correction.cpp")
+    target_link_libraries(test_accelerometer_correction multiscan_test_support)
+
+    ament_add_gtest(test_orientation_correction
+        "test/test_orientation_correction.cpp")
+    target_link_libraries(test_orientation_correction multiscan_test_support)
+
+    ament_add_gtest(test_imu_timing "test/test_imu_timing.cpp")
+    target_link_libraries(test_imu_timing multiscan_test_support)
+
+    # not a test: what the accelerometer correction makes of IMU recordings
+    # (replay_accelerometer RECORDING.csv.gz [...])
+    add_executable(replay_accelerometer "test/replay_accelerometer.cpp")
+    target_link_libraries(replay_accelerometer multiscan_test_support)
 
     # not a test: decoder timing on the captures
     add_executable(bench_decoder "test/bench_decoder.cpp")
